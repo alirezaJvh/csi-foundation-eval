@@ -154,6 +154,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--all-variants", action="store_true", help="list every run's variant")
     p.add_argument("--include-dirty", action="store_true", help="include runs made on a dirty tree")
     p.add_argument("--reference", default=DEFAULT_REFERENCE, help="published reference values")
+    p.add_argument(
+        "--sweep", help="report only the runs in this sweep file's expansion (by run id)"
+    )
     m = sub.add_parser(
         "migrate-runs",
         help="move legacy runs/<run_id>/ dirs into the readable layout and backfill test "
@@ -204,7 +207,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "rescore-report":
         return rescore_report(args.runs, args.backup, args.out, allow_dirty=args.allow_dirty)
     if args.command == "report":
-        return report(args.runs, args.all_variants, args.include_dirty, args.reference)
+        return report(
+            args.runs,
+            args.all_variants,
+            args.include_dirty,
+            args.reference,
+            sweep_path=args.sweep,
+        )
     return describe(args.dataset, args.split)
 
 

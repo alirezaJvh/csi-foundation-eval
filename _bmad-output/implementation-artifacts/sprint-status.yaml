@@ -93,7 +93,7 @@ development_status:
   epic-7: in-progress
   7-1-wavesfm-extractor: done
   7-2-mantis-8m-extractor: done
-  7-3-frozen-model-sweep: backlog
+  7-3-frozen-model-sweep: review
   epic-7-retrospective: optional
 
   epic-8: backlog

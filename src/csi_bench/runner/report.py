@@ -11,10 +11,13 @@ import pyarrow.parquet as pq
 import yaml
 
 from csi_bench.adapters.splitters.time_block import TimeBlock
+from csi_bench.config.experiment import compute_run_id
+from csi_bench.config.sweep import expand_sweep
 from csi_bench.core import results_schema as rs
 from csi_bench.core.errors import ConfigError, DataError
 from csi_bench.core.splitplan import ROOM_HOLDOUT, find_split, read_plan_params
 from csi_bench.results_api import load_metrics
+from csi_bench.runner.discover import discover
 from csi_bench.runner.migrate import find_legacy_dirs
 
 DEFAULT_REFERENCE = "experiments/published_reference.yaml"
@@ -317,14 +320,36 @@ def _load_reference(path: str | Path) -> dict:
         raise ConfigError(f"cannot read published reference {path}: {e}") from e
 
 
+def sweep_run_ids(path: str | Path, split_root: str | Path = "splits") -> set[str]:
+    """The run ids of a sweep file's expansion, loaded as `csi-bench sweep` loads it."""
+    try:
+        discover()
+    except ImportError as e:
+        raise ConfigError(f"adapter discovery failed: {e}") from e
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        raise ConfigError(f"{path}: {e}") from e
+    return {compute_run_id(config, split_root) for _, config in expand_sweep(raw, str(path))}
+
+
 def report(
     root: str | Path = "runs",
     all_variants: bool = False,
     include_dirty: bool = False,
     reference_path: str | Path = DEFAULT_REFERENCE,
     split_root: str | Path = "splits",
+    sweep_path: str | Path | None = None,
 ) -> int:
+    """Print the comparison table; with `sweep_path`, only runs in that sweep's expansion."""
     root = Path(root)
+    keep: set[str] | None = None
+    if sweep_path is not None:
+        try:
+            keep = sweep_run_ids(sweep_path, split_root)
+        except (ConfigError, DataError) as e:
+            sys.stderr.write(f"error: {e}\n")
+            return 2
     try:
         rows = refresh_index(root, split_root)
     except OSError as e:
@@ -333,11 +358,19 @@ def report(
     shown = [
         r
         for r in rows
-        if r["status"] == "done"
+        if (keep is None or r["run_id"] in keep)
+        and r["status"] == "done"
         and r["split_hash"]
         and r["val_macro_f1_mean"] is not None
         and (include_dirty or not r["dirty"])
     ]
+    if keep is not None:
+        absent = len(keep - {r["run_id"] for r in shown})
+        if absent:
+            sys.stderr.write(
+                f"note: {absent} of {len(keep)} sweep runs are not reported "
+                "(not in the store, not done, or dirty)\n"
+            )
     usable = [r for r in shown if r[f"{rs.TUNING_SCORE}_mean"] is not None]
     if len(shown) > len(usable):
         sys.stderr.write(

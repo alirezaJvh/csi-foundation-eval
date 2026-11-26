@@ -1,0 +1,363 @@
+# Full comparison (Story 7.3): every row of the final table in one sweep file, so
+#   csi-bench sweep experiments/full_comparison.yaml --device mps
+#   csi-bench report --sweep experiments/full_comparison.yaml
+# regenerate it. Classical ML, the paper reference, frozen LWM, frozen WavesFM and frozen
+# Mantis-8M on the same cells, splits, windows, heads and metrics.
+# `sweep:` is a list: items are expanded against the same base and unioned (deduped by run id).
+# The base below is lwm.yaml's, because lwm.yaml's axes set sub-paths of it (preprocessing.0,
+# preprocessing.1, extractors.0.params.embedding); every other item sets the fields where its
+# source file's base differs from it as single-value axes.
+#
+# Items 0-11 are copied from committed files (same base fields and axes), so their run ids are
+# the existing runs' ids and resume skips them (tests/test_full_comparison.py pins this):
+#   item  0: classical_baseline.yaml, tor_vergata time_block e31e1b7dd9b4 (r1, r2, mixed)   216
+#   item  1: classical_cross_room.yaml item 0, room_holdout 1e8688472a1f / c4faaf799ad5    144
+#   item  2: classical_cross_room.yaml item 1, paper method cross-room (w56)                  2
+#   item  3: paper_reproduction.yaml, reference random_window 499148ef70db + time_block       6
+#   item  4: lwm.yaml, tor_vergata time_block + room_holdout                               4500
+#   item  5: padova_cross_room.yaml, room_holdout 725a12be6b83 / 99d235eb2f0e               144
+#   item  6: padova_classical_baseline.yaml, time_block b6010d87ce4d (gap 64)               216
+#   item  7: padova_long_windows.yaml, time_block 5cfd50d7d8ae (gap 865)                    216
+#   item  8: padova_lwm.yaml, time_block b6010d87ce4d + room_holdout                        180
+#   item  9: padova_lwm_long.yaml, time_block 5cfd50d7d8ae                                  144
+#   item 10: csi_bench_hp_long_windows.yaml, time_block d6b97e4f25b3 (gap 610, 8 room sets) 576
+#   item 11: csi_bench_hp_lwm.yaml, time_block d6b97e4f25b3                                 192
+#                                                                         existing runs: 6536
+# Items 12-17 are new: WavesFM and Mantis-8M, frozen, on the cells of the classical grids
+# (items 0, 1, 5, 6, 7, 10: same dataset, split, rooms, window and stride; the single w56
+# paper-method cell of item 2 is the paper's, not a grid cell, and is left out).
+# 3 heads (logreg, mlp, svm) x 2 antenna sets (ant2, ant4; ant2 only on csi_bench_hp, whose
+# adapter keeps 2 receive chains) x 4 extractor variants (WavesFM cls, WavesFM patch_mean,
+# Mantis cls with channel_adapter rand (n_channels 8), Mantis cls with channel_adapter mean).
+# Amplitude input, so no LWM rescale presets; pooler null (per-window); no feature selection.
+#   item 12: tor_vergata time_block, w20-50 stride 1, r1 / r2 / mixed   3x2x4x4x3 = 288
+#   item 13: tor_vergata room_holdout, w20-50 stride 1, 2 directions    3x2x4x4x2 = 192
+#   item 14: padova room_holdout, w20-50 stride 9, 2 directions         3x2x4x4x2 = 192
+#   item 15: padova time_block gap 64, w20-50 stride 9, 3 rooms         3x2x4x4x3 = 288
+#   item 16: padova time_block gap 865, w173-865 stride w/2, 3 rooms    3x2x4x4x3 = 288
+#   item 17: csi_bench_hp time_block gap 610, w122-610 stride w/2, 8    3x1x4x4x8 = 384
+#                                                                               new runs: 1632
+# Total 8168 runs (6536 existing + 1632 new).
+# head.name is the outermost axis of items 12-17, so a complete logreg table exists first (as in
+# lwm.yaml); mlp and svm reuse the cached features of each (cell, antennas, extractor variant).
+# Mac estimate (--device mps, M-series, 2026-11-26), from timed runs of this file:
+#   resume: the 6536 existing runs are skipped in about 3 min.
+#   extraction (feature-cache miss, once per cell x antennas x variant; 544 of them) dominates:
+#     WavesFM about 950 windows/s at windows 20-50 (ant2 and ant4 alike), about 575/s at 610.
+#     Mantis, timed per channel adapter: rand about 470 windows/s with ant2 and 440/s with ant4
+#     at windows 20-50, about 270/s (ant2) at 610; mean about 3350/s with ant2 at windows 20-50
+#     (mean with ant4, and mean at 610, not timed: taken as ant2, and as rand's slowdown).
+#     Items 12-17 extract 28.2 M windows in all: about 9.5 h (WavesFM 4.3 h, Mantis 5.2 h).
+#   heads on cached features: logreg 2 s, mlp 2.4 s, svm 6.3 s per 38k windows: about 2.2 h.
+#   per-run overhead (load, intervals, writes), about 2 s x 1632: about 1 h.
+#   Total about 13 h of new work (expect 11-16 h). Largest cells: padova room_holdout (item 14).
+# Disk: each new feature set is one .npz in the feature cache, .cache/features/ under the repo
+#   root (0.02-0.5 GB each). Measured on the first 81 entries: WavesFM and Mantis mean about
+#   1.2 kB per window, Mantis rand about 8.3 kB per window (8 channels); the 544 new feature sets
+#   hold 7.06 M windows per variant, so about 84 GB in all (Mantis rand 59 GB).
+dataset: tor_vergata
+selection: {rooms: [r1]}
+split: "e31e1b7dd9b4"
+preprocessing: [ant2, lwm_rescale]
+window_len: 10
+stride: 1
+extractors: [{name: lwm, params: {embedding: cls}}]
+pooler: mean
+feature_selection: null
+head: {name: logreg}
+seeds: [0]
+role: comparison
+sweep:
+  # ---- item 0: classical_baseline.yaml -------------------------------------------------------
+  - dataset: [tor_vergata]
+    split: [null]  # classical_baseline.yaml names no split: the dataset's single block plan
+    role: [comparison]
+    preprocessing: [[ant2]]
+    stride: [1]
+    pooler: [null]
+    window_len: [20, 30, 40, 50]
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]
+    selection.rooms: [[r1], [r2], [r1, r2]]
+  # ---- item 1: classical_cross_room.yaml item 0 ----------------------------------------------
+  - dataset: [tor_vergata]
+    role: [comparison]
+    preprocessing: [[ant2]]
+    stride: [1]
+    pooler: [null]
+    selection.rooms: [[r1, r2]]
+    window_len: [20, 30, 40, 50]
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]
+    split: ["1e8688472a1f", "c4faaf799ad5"]
+  # ---- item 2: classical_cross_room.yaml item 1 ----------------------------------------------
+  - dataset: [tor_vergata]
+    role: [comparison]
+    preprocessing: [[ant2]]
+    stride: [1]
+    pooler: [null]
+    selection.rooms: [[r1, r2]]
+    window_len: [56]
+    extractors: [[{name: paper_beamforming}]]
+    feature_selection: [null]
+    head.name: [random_forest]
+    split: ["1e8688472a1f", "c4faaf799ad5"]
+  # ---- item 3: paper_reproduction.yaml -------------------------------------------------------
+  - dataset: [tor_vergata]
+    window_len: [56]
+    stride: [1]
+    extractors: [[{name: paper_beamforming}]]
+    pooler: [null]
+    head.name: [random_forest]
+    "@setting":
+      - role: reference
+        split: 499148ef70db  # random_window, seed 0, fractions 0.6/0.2/0.2
+        preprocessing: [ant2, {recording_mean_norm: {fit_scope: whole_recording}}]
+      - role: comparison
+        split: e31e1b7dd9b4  # time_block
+        preprocessing: [ant2, {recording_mean_norm: {fit_scope: train}}]
+    "@rooms":
+      - {selection.rooms: [r1], feature_selection: null}
+      - {selection.rooms: [r2], feature_selection: null}
+      - {selection.rooms: [r1, r2], feature_selection: {mrmr: {k: [4]}}}
+  # ---- item 4: lwm.yaml (base = this file's base) --------------------------------------------
+  - head.name: [logreg, knn, mlp, random_forest, svm]
+    preprocessing.0: [ant2, ant4]
+    preprocessing.1: [lwm_rescale, lwm_power, lwm_rescale_phase, lwm_power_phase, lwm_amplitude]
+    extractors.0.params.embedding: [cls, channel_mean]
+    "@pooling":
+      - {pooler: mean, window_len: 1}
+      - {pooler: mean, window_len: 10}
+      - {pooler: mean, window_len: 30}
+      - {pooler: mean, window_len: 40}
+      - {pooler: mean, window_len: 50}
+      - {pooler: mean_std, window_len: 10}
+      - {pooler: mean_std, window_len: 30}
+      - {pooler: mean_std, window_len: 40}
+      - {pooler: mean_std, window_len: 50}
+    "@protocol":
+      - {split: "e31e1b7dd9b4", selection.rooms: [r1]}  # time_block, r1
+      - {split: "e31e1b7dd9b4", selection.rooms: [r2]}  # time_block, r2
+      - {split: "e31e1b7dd9b4", selection.rooms: [r1, r2]}  # time_block, mixed
+      - {split: "1e8688472a1f", selection.rooms: [r1, r2]}  # room_holdout, train r1 / test r2
+      - {split: "c4faaf799ad5", selection.rooms: [r1, r2]}  # room_holdout, train r2 / test r1
+  # ---- item 5: padova_cross_room.yaml --------------------------------------------------------
+  - dataset: [padova]
+    role: [comparison]
+    preprocessing: [[ant2]]
+    stride: [9]
+    pooler: [null]
+    window_len: [20, 30, 40, 50]
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]
+    "@direction":
+      - {split: "725a12be6b83", selection.rooms: [bedroom, living_room]}
+      - {split: "99d235eb2f0e", selection.rooms: [bedroom, laboratory]}
+  # ---- item 6: padova_classical_baseline.yaml ------------------------------------------------
+  - dataset: [padova]
+    split: ["b6010d87ce4d"]  # time_block, fractions 0.6/0.2/0.2, gap 64
+    role: [comparison]
+    preprocessing: [[ant2]]
+    stride: [9]
+    pooler: [null]
+    window_len: [20, 30, 40, 50]
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]
+    selection.rooms: [[bedroom], [living_room], [laboratory]]
+  # ---- item 7: padova_long_windows.yaml ------------------------------------------------------
+  - dataset: [padova]
+    split: ["5cfd50d7d8ae"]  # time_block, fractions 0.6/0.2/0.2, gap 865
+    role: [comparison]
+    preprocessing: [[ant2]]
+    pooler: [null]
+    "@window":
+      - {window_len: 173, stride: 86}
+      - {window_len: 346, stride: 173}
+      - {window_len: 519, stride: 259}
+      - {window_len: 865, stride: 432}
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]
+    selection.rooms: [[bedroom], [living_room], [laboratory]]
+  # ---- item 8: padova_lwm.yaml ---------------------------------------------------------------
+  - dataset: [padova]
+    stride: [9]
+    extractors: [[{name: lwm, params: {embedding: cls}}]]
+    pooler: [mean_std]
+    head.name: [logreg, mlp, svm]
+    preprocessing.0: [ant2, ant4]
+    preprocessing.1: [lwm_rescale_phase, lwm_amplitude]
+    window_len: [10, 30, 50]
+    "@protocol":
+      - {split: "b6010d87ce4d", selection.rooms: [bedroom]}  # time_block, bedroom
+      - {split: "b6010d87ce4d", selection.rooms: [living_room]}  # time_block, living_room
+      - {split: "b6010d87ce4d", selection.rooms: [laboratory]}  # time_block, laboratory
+      - {split: "725a12be6b83", selection.rooms: [bedroom, living_room]}  # room_holdout
+      - {split: "99d235eb2f0e", selection.rooms: [bedroom, laboratory]}  # room_holdout
+  # ---- item 9: padova_lwm_long.yaml ----------------------------------------------------------
+  - dataset: [padova]
+    split: ["5cfd50d7d8ae"]  # time_block, fractions 0.6/0.2/0.2, gap 865
+    extractors: [[{name: lwm, params: {embedding: cls}}]]
+    pooler: [mean_std]
+    head.name: [logreg, mlp, svm]
+    preprocessing.0: [ant2, ant4]
+    preprocessing.1: [lwm_rescale_phase, lwm_amplitude]
+    "@window":
+      - {window_len: 173, stride: 86}
+      - {window_len: 346, stride: 173}
+      - {window_len: 519, stride: 259}
+      - {window_len: 865, stride: 432}
+    selection.rooms: [[bedroom], [living_room], [laboratory]]
+  # ---- item 10: csi_bench_hp_long_windows.yaml -----------------------------------------------
+  - dataset: [csi_bench_hp]
+    split: ["d6b97e4f25b3"]  # time_block, fractions 0.6/0.2/0.2, gap 610
+    role: [comparison]
+    preprocessing: [[ant2]]
+    pooler: [null]
+    "@window":
+      - {window_len: 122, stride: 61}
+      - {window_len: 244, stride: 122}
+      - {window_len: 366, stride: 183}
+      - {window_len: 610, stride: 305}
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]
+    selection.rooms: &hp_rooms
+      - [E01]
+      - [E02]
+      - [E03]
+      - [E04]
+      - [E05]
+      - [E06]
+      - [E27]
+      - [E01, E02, E03, E04, E05, E06, E27]
+  # ---- item 11: csi_bench_hp_lwm.yaml --------------------------------------------------------
+  - dataset: [csi_bench_hp]
+    split: ["d6b97e4f25b3"]  # time_block, fractions 0.6/0.2/0.2, gap 610
+    extractors: [[{name: lwm, params: {embedding: cls}}]]
+    pooler: [mean_std]
+    head.name: [logreg, mlp, svm]
+    preprocessing.1: [lwm_rescale_phase, lwm_amplitude]
+    "@window":
+      - {window_len: 122, stride: 61}
+      - {window_len: 244, stride: 122}
+      - {window_len: 366, stride: 183}
+      - {window_len: 610, stride: 305}
+    selection.rooms: *hp_rooms
+  # ---- item 12: WavesFM + Mantis, tor_vergata time_block -------------------------------------
+  - dataset: [tor_vergata]
+    split: ["e31e1b7dd9b4"]
+    role: [comparison]
+    pooler: [null]
+    feature_selection: [null]
+    stride: [1]
+    head.name: &fm_heads [logreg, mlp, svm]
+    preprocessing: &fm_antennas [[ant2], [ant4]]
+    extractors: &fm_extractors
+      - [{name: wavesfm, params: {embedding: cls}}]
+      - [{name: wavesfm, params: {embedding: patch_mean}}]
+      - [{name: mantis, params: {embedding: cls, channel_adapter: rand}}]
+      - [{name: mantis, params: {embedding: cls, channel_adapter: mean}}]
+    window_len: &short_windows [20, 30, 40, 50]
+    selection.rooms: [[r1], [r2], [r1, r2]]
+  # ---- item 13: WavesFM + Mantis, tor_vergata room_holdout -----------------------------------
+  - dataset: [tor_vergata]
+    role: [comparison]
+    pooler: [null]
+    feature_selection: [null]
+    stride: [1]
+    selection.rooms: [[r1, r2]]
+    head.name: *fm_heads
+    preprocessing: *fm_antennas
+    extractors: *fm_extractors
+    window_len: *short_windows
+    split: ["1e8688472a1f", "c4faaf799ad5"]
+  # ---- item 14: WavesFM + Mantis, padova room_holdout ----------------------------------------
+  - dataset: [padova]
+    role: [comparison]
+    pooler: [null]
+    feature_selection: [null]
+    stride: [9]
+    head.name: *fm_heads
+    preprocessing: *fm_antennas
+    extractors: *fm_extractors
+    window_len: *short_windows
+    "@direction":
+      - {split: "725a12be6b83", selection.rooms: [bedroom, living_room]}
+      - {split: "99d235eb2f0e", selection.rooms: [bedroom, laboratory]}
+  # ---- item 15: WavesFM + Mantis, padova time_block gap 64 -----------------------------------
+  - dataset: [padova]
+    split: ["b6010d87ce4d"]
+    role: [comparison]
+    pooler: [null]
+    feature_selection: [null]
+    stride: [9]
+    head.name: *fm_heads
+    preprocessing: *fm_antennas
+    extractors: *fm_extractors
+    window_len: *short_windows
+    selection.rooms: [[bedroom], [living_room], [laboratory]]
+  # ---- item 16: WavesFM + Mantis, padova time_block gap 865 ----------------------------------
+  - dataset: [padova]
+    split: ["5cfd50d7d8ae"]
+    role: [comparison]
+    pooler: [null]
+    feature_selection: [null]
+    head.name: *fm_heads
+    preprocessing: *fm_antennas
+    extractors: *fm_extractors
+    "@window":
+      - {window_len: 173, stride: 86}
+      - {window_len: 346, stride: 173}
+      - {window_len: 519, stride: 259}
+      - {window_len: 865, stride: 432}
+    selection.rooms: [[bedroom], [living_room], [laboratory]]
+  # ---- item 17: WavesFM + Mantis, csi_bench_hp time_block gap 610 ----------------------------
+  - dataset: [csi_bench_hp]
+    split: ["d6b97e4f25b3"]
+    role: [comparison]
+    pooler: [null]
+    feature_selection: [null]
+    head.name: *fm_heads
+    preprocessing: [[ant2]]
+    extractors: *fm_extractors
+    "@window":
+      - {window_len: 122, stride: 61}
+      - {window_len: 244, stride: 122}
+      - {window_len: 366, stride: 183}
+      - {window_len: 610, stride: 305}
+    selection.rooms: *hp_rooms

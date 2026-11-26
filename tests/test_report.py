@@ -617,3 +617,97 @@ def test_notebook_selects_on_the_tuning_score():
     assert "val_macro_f1_mean.idxmax" not in code.replace("tuning_val_macro_f1_mean.idxmax", "")
     assert "tuning_val_macro_f1_mean.idxmax" in code
     assert 'dropna(subset=["tuning_val_macro_f1_mean"])' in code
+
+
+@pytest.fixture
+def fresh_adapters(monkeypatch):
+    """Other tests reset the registry and keep the adapter modules cached: re-import them."""
+    import sys
+
+    from csi_bench.core import registry
+
+    registry.reset()
+    for name in [m for m in sys.modules if m.startswith("csi_bench.adapters")]:
+        monkeypatch.delitem(sys.modules, name)
+    yield
+    registry.reset()
+
+
+def _sweep_file(tmp_path):
+    path = tmp_path / "sweep.yaml"
+    body = {
+        **_config(["r1"]),
+        "preprocessing": ["ant2"],
+        "seeds": [0],
+        "sweep": {"window_len": [20, 40]},
+    }
+    path.write_text(yaml.safe_dump(body), encoding="utf-8")
+    return path
+
+
+def test_sweep_keeps_only_the_expanded_run_ids(tmp_path, monkeypatch, capsys, fresh_adapters):
+    from csi_bench.runner.report import sweep_run_ids
+
+    monkeypatch.chdir(ROOT)  # the committed split plans resolve the run ids
+    sweep = _sweep_file(tmp_path)
+    ids = sorted(sweep_run_ids(sweep))
+    assert len(ids) == 2
+    root = tmp_path / "runs"
+    _make_run(root, ids[0], _config(["r1"], window=20), 0.80, 0.70)
+    _make_run(root, ids[1], _config(["r1"], window=40), 0.70, 0.60)
+    _make_run(root, "zzz", _config(["r1"], head="knn"), 0.90, 0.50)
+    code, out, _ = _report(root, capsys, "--all-variants", "--sweep", str(sweep))
+    assert code == 0
+    assert ids[0] in out and ids[1] in out
+    assert "zzz" not in out and "knn" not in out
+    # the table: zzz has the best tuning score overall, but the r1 cell shows ids[0]
+    code, out, err = _report(root, capsys, "--sweep", str(sweep))
+    assert code == 0
+    assert "F1 70.00 [-] acc 71.00 [-]" in out
+    assert f"csi-bench run {rs.config_path(ids[0], root)}" in out
+    assert "zzz" not in out
+    assert "sweep runs are not reported" not in err
+    _, everything, _ = _report(root, capsys, "--all-variants")
+    assert "zzz" in everything
+    # the index still covers every run in the store
+    assert set(pd.read_parquet(rs.index_path(root)).run_id) == {*ids, "zzz"}
+
+
+def test_sweep_notes_runs_it_cannot_report(tmp_path, monkeypatch, capsys, fresh_adapters):
+    from csi_bench.runner.report import sweep_run_ids
+
+    monkeypatch.chdir(ROOT)
+    sweep = _sweep_file(tmp_path)
+    ids = sorted(sweep_run_ids(sweep))
+    root = tmp_path / "runs"
+    _make_run(root, ids[0], _config(["r1"], window=20), 0.80, 0.70)
+    code, _, err = _report(root, capsys, "--sweep", str(sweep))
+    assert code == 0
+    assert "note: 1 of 2 sweep runs are not reported (not in the store, not done, or dirty)" in err
+    _make_run(root, ids[1], _config(["r1"], window=40), 0.70, 0.60, dirty=True)
+    _, _, err = _report(root, capsys, "--sweep", str(sweep))
+    assert "note: 1 of 2 sweep runs are not reported" in err
+    _, _, err = _report(root, capsys, "--sweep", str(sweep), "--include-dirty")
+    assert "sweep runs are not reported" not in err
+
+
+@pytest.mark.parametrize("content", [None, "sweep: [", "dataset: nowhere\nsweep: {}\n"])
+def test_bad_sweep_file_exits_2_and_prints_nothing(
+    runs, tmp_path, monkeypatch, capsys, content, fresh_adapters
+):
+    monkeypatch.chdir(ROOT)
+    path = tmp_path / "bad.yaml"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    code, out, err = _report(runs, capsys, "--sweep", str(path))
+    assert code == 2
+    assert out == ""
+    assert err.startswith("error: ")
+
+
+def test_no_sweep_flag_reports_every_run(runs, capsys):
+    from csi_bench.runner.report import report
+
+    _, flagless, _ = _report(runs, capsys)
+    assert report(runs, sweep_path=None) == 0
+    assert capsys.readouterr().out == flagless

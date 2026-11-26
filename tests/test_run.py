@@ -1980,3 +1980,53 @@ def test_sweep_passes_the_device(tmp_path, monkeypatch, fake_backends):
     monkeypatch.chdir(tmp_path)
     assert run_module.run_sweep(_config_file(tmp_path), device="mps") == 0
     assert seen == ["mps"]
+
+
+def test_report_sweep_lists_the_runs_the_sweep_wrote(tmp_path, monkeypatch, capsys, fake_backends):
+    """`report --sweep` filters on the same run ids `run_sweep` writes."""
+    from csi_bench.runner import run as run_module
+
+    _make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "runs"
+    sweep = tmp_path / "sweep.yaml"
+    sweep.write_text(
+        yaml.safe_dump({**CONFIG, "sweep": {"window_len": [30, 40]}}), encoding="utf-8"
+    )
+    assert run_module.run_sweep(sweep, root=root, cache_root=tmp_path / "cache") == 0
+    written = {d.name.rsplit("--", 1)[1] for d in rs.iter_run_dirs(root)}
+    assert len(written) == 2
+    assert run(_config_file(tmp_path, window_len=20), root, tmp_path / "cache") == 0
+    outside = _run_id(capsys)
+    assert outside not in written
+    code = main(
+        ["report", "--runs", str(root), "--sweep", str(sweep), "--all-variants", "--include-dirty"]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    for run_id in written:
+        assert run_id in out
+    assert outside not in out
+
+
+def _close(a, b, atol=1e-9):
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(_close(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(map(_close, a, b))
+    if isinstance(a, float) or isinstance(b, float):
+        return abs(a - b) <= atol
+    return a == b
+
+
+def test_saved_config_reruns_in_a_fresh_store(tmp_path, monkeypatch, capsys):
+    """A report's `csi-bench run runs/…/config.yaml` line reproduces the row from scratch."""
+    _make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    first_root, second_root = tmp_path / "runs_a", tmp_path / "runs_b"
+    assert run(_config_file(tmp_path), first_root, tmp_path / "cache_a") == 0
+    first = _run_id(capsys)
+    saved = rs.config_path(first, first_root)
+    assert run(saved, second_root, tmp_path / "cache_b") == 0
+    assert _run_id(capsys) == first
+    assert _close(_metrics(first, first_root), _metrics(first, second_root))
