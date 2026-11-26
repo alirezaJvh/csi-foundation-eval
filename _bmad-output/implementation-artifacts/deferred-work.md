@@ -166,3 +166,18 @@
 ## Deferred from: code review of spec-6-5-device-option-and-parallel-safe-dataset-cache.md (2026-11-10)
 
 - Unverified, would be medium: fork pools (`_extract_parallel`, block-context pool in `src/csi_bench/runner/run.py`) fork after LWM has initialized CUDA/MPS in the same process (a sweep running an LWM config on `--device mps|cuda`, then a forked `--workers > 1` config). The accelerator runtime's native threads are invisible to `_fork_is_safe`, and macOS Metal/ObjC is fork-unsafe. Settle with such a sweep on the Mac (`--device mps --workers 4`).
+
+## Deferred from: implementation of spec-7-1-wavesfm-extractor.md (2026-11-26)
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-wavesfm-extractor.md`
+  summary: The LWM adapter's per-batch rows (`output[:, 0]` / `.mean(...)` → `.cpu().numpy().astype(copy=False)` in `src/csi_bench/adapters/extractors/lwm/adapter.py`) are views on CPU that keep each batch's full `(batch, tokens, 128)` encoder output alive until `extract_packets` returns, so peak memory scales with the recording's packet count (~30 KB retained per packet instead of 512 B).
+  evidence: Found while measuring Story 7.1: WavesFM had the same pattern and grew ~80 KB per window (fixed there with an explicit copy, +4–5 GiB on a Padova run). LWM was out of 7.1's scope; fixing it bumps nothing in output (copy only), so `VERSION` can stay. Settle by copying the rows and checking peak RSS on a long Padova recording.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-wavesfm-extractor.md`
+  summary: On macOS `ru_maxrss` is in bytes, so the runner's `peak_rss_mb` log fields (`_peak_rss_mb`, `src/csi_bench/runner/run.py`) are KiB there, 1024× too large.
+  evidence: Story 7.1 smoke runs on the Mac logged `peak_rss_mb=21536016` for a ~20.5 GiB process; Linux (KiB) logs are correct.
+
+## Deferred from: code review of spec-7-1-wavesfm-extractor.md (2026-11-26)
+
+- Fork after torch/MPS init (already recorded 2026-11-10, spec-6-5 review): WavesFM opts out of forking (`parallel_extraction = False`), but a later forked config or extractor in the same process (Story 7.3's sweep mixes classical and `wavesfm` under `--device mps`) still forks after Metal init. Unverified, would be medium; settle with that sweep on the Mac (`--device mps --workers 4`).
+- Weights cache is relative to the working directory: `WEIGHTS_CACHE = ".cache/weights"` in both `adapters/extractors/lwm/adapter.py` and `adapters/extractors/wavesfm/adapter.py` is passed to `hf_hub_download(cache_dir=...)`, so running `csi-bench` outside the repo root re-downloads the checkpoint into a new `.cache/` there (tests `chdir(ROOT)` to avoid it). Pre-existing pattern from LWM; tie it to the project root or `HF_HOME`.
+- Vendored-code licenses (decided during this review): `wavesfm/_vendor/` now carries `LICENSE-MAE` (CC BY-NC 4.0, for `pos_embed.py`) and records licenses in SOURCE.md. Still open: (a) LWM's `_vendor/` records no license for its code; check upstream and give it the same treatment; (b) WavesFM's `models_vit.py` has no upstream license at the pinned commit, so a public copy of this repo redistributes unlicensed code. Settle by asking the WavesFM authors for a license, or by keeping the repo private until one exists.

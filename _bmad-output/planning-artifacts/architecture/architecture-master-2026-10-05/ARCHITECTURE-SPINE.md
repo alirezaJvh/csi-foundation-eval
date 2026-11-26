@@ -8,7 +8,7 @@ scope: 'The experiment harness that loads CSI, splits, preprocesses, windows, ex
 status: final
 created: '2026-10-05'
 updated: '2026-10-07'
-binds: [CAP-1, CAP-2, CAP-3, CAP-4, CAP-5, CAP-6, CAP-7]
+binds: [CAP-1, CAP-2, CAP-3, CAP-4, CAP-5, CAP-6, CAP-7, CAP-9]
 sources:
   - _bmad-output/specs/spec-lwm-wifi-har/SPEC.md
   - _bmad-output/specs/spec-lwm-wifi-har/lwm-models.md
@@ -186,7 +186,7 @@ flowchart TB
   - **Per-packet extractors** (LWM) return `PacketFeatures`. LWM's `embedding: cls | channel_mean` param selects the CLS token or the mean of the channel tokens. A `Pooler` (`mean`, `mean_std`, …) reduces each window's packets to one vector. Poolers have no trainable weights.
   - **Per-window extractors** (WavesFM, Mantis, ImageNet, and classical feature families such as `paper_beamforming` and `amplitude_stats`) return a `FeatureMatrix`, and their config must set `pooler: null`.
   - **Classical features are registered as families.** A family computes all of its features for a window in one pass and returns named columns; adding a feature means adding one function to its family. A run may list several families, and the runner concatenates their columns.
-  - Models are run in `eval()` mode under `torch.inference_mode()`. A contract test checks that parameter checksums are unchanged after extraction.
+  - Frozen extractors run in `eval()` mode under `torch.inference_mode()`, and a contract test checks that parameter checksums are unchanged after extraction. Weight updates happen only in `Trainer` adapters (AD-19).
   - After each extraction, the runner checks that features are finite and that no dimension is constant, and raises `ExtractorError` if either check fails.
 
 ### AD-9 — Preprocessing is an ordered chain of fitted steps
@@ -328,6 +328,17 @@ flowchart TB
   - Each run records the selected `feature_names` per seed. `report` shows how stable the selection is across rooms and seeds.
   - Selection is `null` by default for pretrained-model embeddings.
 
+### AD-19 — Trainable models sit behind a `Trainer` port
+
+- **Binds:** `Trainer`, CAP-9
+- **Prevents:** a second pipeline for fine-tuning, and validation or test leaking into training
+- **Rule:**
+  - A `Trainer` adapter takes train and validation windows (after the preprocessing chain) and returns a fitted predictor. The runner scores it with the same evaluator and store as heads (AD-11, AD-13).
+  - It never sees test before scoring, and it stops early on validation only.
+  - Its config states which weights train (`train_layers`). Its checkpoint hash, epochs run and timing go into provenance.
+  - The device comes from the runner (AD-12). Seeds are set by the runner. Results across devices may differ by floating-point noise.
+  - Third-party model code stays in the adapter's `_vendor/` (AD-15). `lwm_ft` reuses the `lwm` vendor code.
+
 ## Consistency Conventions
 
 | Concern | Convention |
@@ -418,9 +429,10 @@ There is a single environment, the local machine, with no services. The only run
 | CAP-4 Classical ML: feature library + selection + classifiers | `extractors/{paper_beamforming, amplitude_stats, …}`, `selectors/*`, `heads/*` | AD-4, AD-8, AD-11, AD-18 |
 | CAP-5 Comparison table + paper reference | `report`, `extractors/paper_beamforming`, `splitters/random_window` | AD-13, AD-16, AD-17 |
 | CAP-6 Public datasets | new `datasets/<name>` adapters | AD-1, AD-3, AD-4 |
-| CAP-7 Other pretrained models | `extractors/{wavesfm, mantis, imagenet}` | AD-8, AD-15 |
+| CAP-7 Other pretrained models | `extractors/{wavesfm, mantis}` | AD-8, AD-15 |
 | Domain-gap finding | LWM provenance stats, `report --all-variants` | AD-9, AD-13 |
 | CAP-8 Cross-room generalisation + intervals | `splitters/room_holdout`, `core/metrics` (bootstrap), `report` | AD-6, AD-11, AD-13, AD-17 |
+| CAP-9 LWM fine-tuning | `trainers/lwm_ft` | AD-8, AD-11, AD-12, AD-15, AD-19 |
 
 ## Deferred
 
@@ -428,13 +440,13 @@ There is a single environment, the local machine, with no services. The only run
 | --- | --- |
 | Trainable aggregators (attention, sequence heads) | They go behind `Head` (AD-8). Add them once the frozen pooling results are in. |
 | Wrapper feature selection (forward selection with the classifier) | Expensive and prone to overfitting validation with 19 recordings. Add after manual subsets + MRMR, behind AD-18. |
-| Training deep networks (self-supervised pretraining such as SimCLR, BYOL or JEPA; fine-tuning or LoRA; CNNs or Transformers on raw CSI) | Spec "Next phase (conditional)": only if frozen results under CAP-8 justify it. Needs a new trainable-model port that reuses the split, windows, evaluator and results store, and probably a GPU. |
+| Training deep networks (self-supervised pretraining such as SimCLR, BYOL or JEPA; LoRA; CNNs or Transformers on raw CSI) | Spec "Next phase (conditional)": only if frozen results under CAP-8 justify it. LWM fine-tuning moved to AD-19 on 2026-11-25 (sprint-change-proposal-2026-11-25). |
 | Public dataset loaders beyond activity recognition (WiMANS people counting, EHUNAM) | Padova and CSI-Bench were verified 2026-10-08 and are planned in Epic 6. The rest wait for the people-counting use case. Each is a `DatasetSource` with its own class list. |
 | Sample-rate equalization | Only if the professor confirms the rates differ. It would be a `tor_vergata` variant (AD-4). |
 | Parallel run execution | Not needed: queued sequential sweeps fit the workflow. Revisit if a sweep doesn't finish overnight. |
 | Experiment-tracking UI (e.g. MLflow) | `index.parquet` and notebooks are enough for now. A UI could be added later as a second `ResultsStore` adapter. |
-| GPU / cloud execution | CPU only per the spec. Revisit in the fine-tuning phase. |
-| ImageNet backbone choice | Pick it when the story is built, then pin its weights revision in the Stack (AD-15). |
+| GPU / cloud execution | Done for MPS and CUDA (AD-12, Story 6.5). Rented servers are documented in Story 8.2. |
+| ImageNet extractor | Deferred 2026-11-25. If it is added, pick the backbone and pin its weights revision in the Stack (AD-15). |
 
 ## Open Questions
 

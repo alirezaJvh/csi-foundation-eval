@@ -588,7 +588,12 @@ def _extract(
                     )
                 matrix = _extract_blocks(extractor, windows, by_id, block_context, bounds)
                 path = "blocks"
-            elif workers > 1 and len(windows) > 1 and _fork_is_safe(log):
+            elif (
+                workers > 1
+                and len(windows) > 1
+                and getattr(extractor, "parallel_extraction", True)
+                and _fork_is_safe(log)
+            ):
                 matrix = _extract_parallel(extractor, windows, by_id, workers)
                 path = "parallel"
             else:

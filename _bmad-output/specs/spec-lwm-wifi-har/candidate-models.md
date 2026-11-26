@@ -7,7 +7,6 @@
 | LWM v1.1 | Channel model, simulated data | [wi-lab/lwm-v1.1](https://huggingface.co/wi-lab/lwm-v1.1) | 2.4M | Per-packet antennas × subcarriers, pooled over the window | One candidate among peers; see `lwm-models.md` |
 | WavesFM | Wireless model; ViT with masked-autoencoder pretraining | [ahmedaboulfo/wavesfm](https://huggingface.co/ahmedaboulfo/wavesfm) (`wavesfm-v1p0.pth`), Apache-2.0 | 38M | Time × subcarrier amplitude window resized to 224×224 | Built-in WiFi CSI activity task (802.11n, 114 subcarriers × 3 antennas, 500 Hz, 6 classes). Its WiFi pretraining set was small (840 samples), and training from scratch beat it in its own paper (98.3% vs 96.2%). [paper](https://arxiv.org/html/2504.14100) · [code](https://github.com/AhmedTarek62/wavesfm) · [site](https://wavesfm.waveslab.ai/) |
 | Mantis-8M | General time-series model; contrastively pretrained ViT | [paris-noah/Mantis-8M](https://huggingface.co/paris-noah/Mantis-8M), Apache-2.0; `pip install mantis-tsfm` | 8M | Subcarrier amplitude series over the window, treated as multiple channels | Pretraining includes activity-recognition data; has adapters that reduce the number of channels. [paper](https://arxiv.org/html/2502.15637v2) |
-| ImageNet ViT or ResNet | General vision transfer | torchvision / timm | 5–90M | Amplitude window as an image | Classic transfer-learning baseline |
 
 ## Watch list: highly relevant, no public weights
 
@@ -29,6 +28,7 @@ The user is contacting the authors and will check these manually. A model joins 
 | Wi-Chat ([arXiv 2502.12421](https://arxiv.org/pdf/2502.12421)) | Prompt-based language model; doesn't fit the frozen-embedding comparison |
 | MOMENT ([arXiv 2402.03885](https://arxiv.org/pdf/2402.03885)) | 385M parameters, slow on CPU; Mantis beats it on classification |
 | LWM-Spectro | Needs I/Q signals, not CSI |
+| ImageNet ViT or ResNet | Deferred 2026-11-25: generic baseline, least informative about the cross-room question; one extractor to add later |
 
 ## Further reading
 

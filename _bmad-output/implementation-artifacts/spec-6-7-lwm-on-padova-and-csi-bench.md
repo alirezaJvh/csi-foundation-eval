@@ -2,7 +2,7 @@
 title: 'LWM on Padova and CSI-Bench'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-progress'
+status: 'done'
 baseline_commit: 'a33195179c775e09ac5189ed16ecbd64fadc57a5'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -59,7 +59,8 @@ context:
 - [x] `tests/test_sweep.py` -- one expansion test per file: run count, grid values, cheap-heads-first order, cells match the classical counterpart.
 - [x] Padova null-bin scan -- record the result in Implementation Notes.
 - [ ] Smoke run here: one cheap cell per file (`logreg`, smallest window, smallest room set) via `csi-bench run` on CPU from a scratch directory with `splits/` and `data/` symlinked (`run` has no `--runs`; the store is `./runs`), so the real store only gets the researcher's device runs; record times in Implementation Notes.
-- [ ] Full sweeps + `uv run csi-bench report` -- researcher, on the Mac / CUDA machine.
+- [x] Full sweeps -- researcher, on the Mac (MPS): 540/540 runs `done` in `runs/index.parquet` (last write 2026-11-12).
+- [x] `uv run csi-bench report` with the classical rows -- stores merged 2026-11-26 (other machine's `runs/` copied into the Mac store); every Padova, Padova-SHARP and CSI-Bench section shows LWM next to classical rows.
 
 **Acceptance Criteria:**
 - Given the four files, when expanded, then they give 180 + 144 + 24 + 192 = 540 distinct run ids.
@@ -76,6 +77,16 @@ context:
   - Cost on CPU: about 5 min per 20k-packet Padova recording on 1 thread, so a full Padova embedding pass (1.87M packets) is about 8 h per (antennas, preset, fitted state) on CPU. The full sweeps need the GPU device. Run at most 2 LWM processes at a time on an 11 GB host.
 - **Full `pytest` not completed here.** It was killed with the smoke runs during the memory spike. `ruff check`, `ruff format --check`, `lint-imports` and `pytest tests/test_sweep.py -k lwm` (6 tests) pass.
 - **Checks (2026-11-11):** ruff, format, lint-imports pass; full `pytest` 668 passed, 1 skipped. Code review skipped at the user's request; nothing committed.
+
+- **Results (report on the Mac store, 2026-11-25).** Test macro-F1 of the variant with the best tuning-stage val F1 (95 % CI from the recording bootstrap):
+  - `padova / room_holdout`: LWM collapses. bedroom→laboratory 5.5–5.9 (logreg 5.64 [4.61, 6.62]); bedroom→living_room 6.8–9.4 (logreg 9.35 [6.61, 11.57]). Most test classes have a single test recording (marked `*`).
+  - `padova / time_block` (short windows): bedroom 84.0–91.3, laboratory 96.3–97.3, living_room 81.5–82.4.
+  - `padova_sharp / time_block, gap_packets 346`: bedroom (S1) 96.4–97.8.
+  - `csi_bench_hp` and `padova` long-window sections: LWM rows sit next to the classical rows, as required.
+- **Acceptance gap: store split across machines.** In the Mac store, the `padova / time_block`, `padova / room_holdout` and `padova_sharp` sections show only LWM rows, because the matching classical runs (Stories 6.2, 6.3) were made on the mini-PC and its `runs/` was never copied here. No run needs to be redone; the story closes once the stores are merged and `report` shows both. `tor_vergata` runs are also absent from this store.
+
+- **Stores merged (2026-11-26).** After copying the other machine's `runs/`, `report` shows LWM and classical rows together in `padova / room_holdout`, `padova / time_block`, `padova / time_block, gap_packets 865`, `padova_sharp / time_block, gap_packets 346` and both `csi_bench_hp` sections. Acceptance met; story closed.
+  - Cross-room test macro-F1, best variant per row: Padova LWM 5.5–9.4 vs classical best 19.4 (bedroom→laboratory) and 21.0 (bedroom→living_room), `paper_beamforming | mrmr | random_forest`. `tor_vergata / room_holdout` (Epic 5 runs): LWM 11.4–32.1 and 7.7–34.0 vs classical best 55.6 (`amplitude_stats+paper_beamforming | mrmr | knn`) and 48.9.
 
 ## Spec Change Log
 

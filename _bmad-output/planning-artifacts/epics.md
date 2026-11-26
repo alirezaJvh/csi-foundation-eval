@@ -13,7 +13,7 @@ inputDocuments:
 
 ## Overview
 
-This document breaks the work into epics and stories. Its inputs are the spec `SPEC-lwm-wifi-har` (which serves as the requirements document) and the architecture spine (AD-1 to AD-18). The project has no UI, so there is no UX input.
+This document breaks the work into epics and stories. Its inputs are the spec `SPEC-lwm-wifi-har` (which serves as the requirements document) and the architecture spine (AD-1 to AD-19). The project has no UI, so there is no UX input.
 
 ## Requirements Inventory
 
@@ -39,12 +39,13 @@ FR12: A `report` command produces the comparison table:
 [CAP-5, AD-13]
 FR13: Recompute the paper's method from `saved_csi` (all `paper_beamforming` features + random forest). Run it with a window-level random split as the reference row, and with the time-block split as a comparison row. Check it against the `saved_dataset` fixture. [CAP-5, AD-16]
 FR14: Run frozen LWM v1.1 on every packet, producing CLS or channel-mean embeddings for the 2- and 4-antenna variants. Embeddings are pooled over windows (`mean`, `mean_std`) and pass the NaN/constant sanity check. [CAP-2, CAP-3, AD-8]
-FR15: Run frozen WavesFM, Mantis-8M and one ImageNet vision model as per-window feature extractors, with the same windows, classifiers and metrics. [CAP-7]
+FR15: Run frozen WavesFM and Mantis-8M as per-window feature extractors, with the same windows, classifiers and metrics. [CAP-7]
 FR16: Notebooks read results through a read-only results API to make charts. [AD-13]
 FR17: Add the verified activity-recognition datasets (Padova 80 MHz first, then CSI-Bench) by writing a new loader only, with no change to the evaluation code. [CAP-6]
 FR18: A `room_holdout` splitter trains and validates on one room and tests on the other room's full recordings (r1→r2, r2→r1). Each direction is its own committed plan. [CAP-8, AD-6]
 FR19: Every test score carries a 95% confidence interval from a class-stratified bootstrap over test recordings. [CAP-8, AD-11]
 FR20: Run directories have readable names, `runs/<dataset>/<splitter>/<slug>--<run_id>/`, and `report` prints one section per (dataset, splitter). [AD-13]
+FR21: Fine-tune LWM end to end with a classifier head (`train_layers: last_2 | all`), with early stopping on validation, on the same splits, windows and metrics as the frozen methods. [CAP-9, AD-19]
 
 ### NonFunctional Requirements
 
@@ -62,8 +63,8 @@ NFR2: Reproducibility and traceability:
 
 [AD-5, AD-13]
 NFR3: Extensibility. Adding or removing a dataset, preprocessing step, model, feature family, selector or classifier means adding or deleting one adapter module; nothing else changes. Dependency rules are enforced by import-linter. [AD-1, AD-2, AD-3]
-NFR4: Pretrained models stay frozen: run in eval mode under inference mode, and a checksum test proves the weights are unchanged. No fine-tuning in this phase. [AD-8]
-NFR5: Runs on the local CPU (Ryzen 7, 16 threads, 11 GB RAM). Extractors work in batches, and the runner owns device and thread settings. [AD-12, conventions]
+NFR4: Frozen extractors stay frozen: run in eval mode under inference mode, and a checksum test proves the weights are unchanged. Only `Trainer` adapters (AD-19) update weights. [AD-8, AD-19]
+NFR5: Runs on the local CPU (Ryzen 7, 16 threads, 11 GB RAM) by default; LWM embedding and fine-tuning may use MPS or CUDA through the runner's device option. Extractors work in batches, and the runner owns device and thread settings. [AD-12, conventions]
 NFR6: Code quality: ruff and ty pass (`_vendor/` excluded), and every port has a contract test that each of its adapters runs. [conventions]
 NFR7: Recordings are used at their saved rate, with no resampling, and the domain gap is reported (LWM input amplitude statistics go into provenance). [SPEC constraints, AD-13]
 NFR8: Public datasets are used only after the supervisor verifies them. [SPEC constraints]
@@ -112,12 +113,13 @@ FR11: Epic 2 - Resumable, failure-isolated `sweep`
 FR12: Epic 2 - `report` comparison table
 FR13: Epic 3 - Paper method under random and time-block splits
 FR14: Epic 5 - Frozen LWM per-packet embeddings and pooling
-FR15: Epic 7 - WavesFM, Mantis-8M, ImageNet extractors
+FR15: Epic 7 - WavesFM, Mantis-8M extractors
 FR16: Epic 2 - Read-only results API for notebooks
 FR17: Epic 6 - Public dataset loaders (Padova 80 MHz, CSI-Bench)
 FR18: Epic 4 - `room_holdout` cross-room splitter
 FR19: Epic 4 - Recording-bootstrap confidence intervals
 FR20: Epic 4 - Readable run layout and a report section per (dataset, splitter)
+FR21: Epic 8 - LWM fine-tuning
 
 ## Epic List
 
@@ -146,14 +148,20 @@ The researcher can rerun the study on the supervisor-verified activity-recogniti
 **FRs covered:** FR17
 
 ### Epic 7: Other pretrained models
-The researcher can add WavesFM, Mantis-8M and an ImageNet model as rows in the same table, each as one new extractor.
+The researcher can add WavesFM and Mantis-8M as rows in the same table, each as one new extractor. The ImageNet model is deferred (sprint-change-proposal-2026-11-25).
 **FRs covered:** FR15
+
+### Epic 8: Adapting LWM
+The researcher can fine-tune LWM on the same splits, windows and metrics, to test whether keeping it frozen explains the cross-room drop.
+**FRs covered:** FR21
 
 **Execution order** (sprint-change-proposal-2026-10-11): Epic 4 → Epic 5 → Epic 6 → Epic 7, in number order. Epic 4 comes first because every later score uses it. Epic 6 comes before Epic 7 so the new models are scored on every verified dataset. Epics 4–7 were renumbered on 2026-10-11 so numbers follow execution order (old 7 → 4, old 4 → 5, old 5 → 7; Epic 6 kept its number).
 
 **Remaining order** (sprint-change-proposal-2026-11-02): Story 4.5 → Story 6.2 → Story 6.3 → Story 6.4 → Epic 7. Story 4.5 goes first so no further sweep is selected on the in-sample val score. The Epic 6 stories were renumbered on 2026-11-05 so numbers follow execution order (old 6.3 → 6.2, old 6.4 → 6.3, old 6.2 → 6.4); that proposal still uses the old numbers.
 
 **Remaining order** (sprint-change-proposal-2026-11-10): Story 6.5 → Story 6.6 → Story 6.7 → Epic 7. LWM is scored on Padova and CSI-Bench before the other pretrained models, so Epic 7 adds rows to tables that already hold LWM on every dataset. Story 6.5 (device option, cache race fix) comes first because 6.7's embedding cost depends on it; 6.6 commits the long-window plans 6.7 uses.
+
+**Remaining order** (sprint-change-proposal-2026-11-25): Story 7.1 → 7.2 → 7.3 (sweep on the Mac) while 8.1 is built; then 8.1 runs on a CUDA server and 8.2 follows if its gate passes. The ImageNet extractor is deferred. Coding happens in sequence, and runs happen on two machines in parallel.
 
 ## Epic 1: Reproducible dataset access
 
@@ -932,7 +940,7 @@ So that the LWM-vs-classical comparison covers every dataset before Epic 7.
 
 ## Epic 7: Other pretrained models
 
-The researcher can add WavesFM, Mantis-8M and an ImageNet model as rows in the same table, each as one new extractor.
+The researcher can add WavesFM and Mantis-8M as rows in the same table, each as one new extractor. The ImageNet model is deferred (sprint-change-proposal-2026-11-25).
 
 ### Story 7.1: WavesFM extractor
 
@@ -977,25 +985,7 @@ So that a general time-series foundation model appears in the comparison.
 
 **And** the frozen-checksum and NaN/constant checks pass, and the weights revision is recorded in provenance
 
-### Story 7.3: ImageNet vision-model extractor
-
-As a researcher,
-I want a frozen ImageNet-pretrained vision model as a per-window extractor,
-So that the comparison includes the classic transfer-learning baseline.
-
-**Acceptance Criteria:**
-
-**Given** one timm backbone chosen in this story
-**Then** it is added to the spine Stack table with its pinned weights revision (spine amendment: Stack only)
-
-**Given** a window
-**When** the adapter runs
-**Then** the amplitude window is treated as an image, using fixed ImageNet normalisation constants inside the adapter
-**And** one feature vector per window is returned
-
-**And** the frozen-checksum and NaN/constant checks pass
-
-### Story 7.4: Full comparison sweep
+### Story 7.3: Frozen-model sweep
 
 As a researcher,
 I want one sweep covering every method,
@@ -1003,10 +993,63 @@ So that the supervisor's final table can be regenerated with one command.
 
 **Acceptance Criteria:**
 
-**Given** `experiments/full_comparison.yaml` (classical, paper reference, LWM, WavesFM, Mantis, ImageNet), run under `time_block` and both `room_holdout` plans on `tor_vergata`, and under `time_block` on each verified public dataset
+**Given** `experiments/full_comparison.yaml` (classical, paper reference, LWM, WavesFM, Mantis), run under `time_block` and both `room_holdout` plans on `tor_vergata`, under `room_holdout` on Padova, and under `time_block` on each verified public dataset, with `--device mps`
+**And** a header giving its run count and estimated time on the Mac
 **When** `sweep` and then `report` run
 **Then** each (dataset, protocol) section lists every method with its best variant chosen on validation, plus confidence intervals
 **And** the reference rows sit next to the published numbers
 
 **And** every row shows its regeneration command
 **And** rerunning one of them reproduces the same `run_id` and metrics
+
+
+## Epic 8: Adapting LWM
+
+The researcher can fine-tune LWM on the same splits, windows and metrics, to test whether keeping it frozen is why it fails across rooms. This is SPEC "Next phase (conditional)", triggered 2026-11-25 (sprint-change-proposal-2026-11-25).
+
+### Story 8.1: Trainable-model path and LWM fine-tune on the own dataset
+
+As a researcher,
+I want LWM fine-tuned end to end with a classifier head,
+So that I can see whether adapting it fixes the cross-room drop.
+
+**Acceptance Criteria:**
+
+**Given** a new `Trainer` port (AD-19) and the `lwm_ft` adapter
+**When** a run is configured with `method: lwm_ft`
+**Then** it reuses the splitter, windower, preprocessing chain, evaluator, results store and `report`, and needs no change to them
+
+**Given** `train_layers: last_2 | all`
+**When** training runs
+**Then** only those LWM layers and the head get gradients
+**And** training uses AdamW (backbone 1e-4, head 1e-3), at most 20 epochs, and early stopping on validation macro-F1
+**And** in `room_holdout`, validation comes from the train room only
+
+**Given** the trained model
+**When** test is scored
+**Then** test is scored once, with the AD-11 confidence interval
+**And** the checkpoint is saved under `runs/` (gitignored), with its hash in provenance
+
+**Given** `experiments/tor_vergata_lwm_ft.yaml` (`lwm_rescale_phase`, `ant2`, the best frozen-LWM window, `train_layers` both values, `time_block` + both `room_holdout` plans, seed 0)
+**When** `sweep` and then `report` run
+**Then** `lwm_ft` rows appear next to frozen LWM and classical rows
+**And** epoch time and total time per run, with the device, are recorded in provenance
+
+**And** a tiny smoke config (1 epoch, few windows) runs on CPU in the test suite
+
+### Story 8.2: LWM fine-tune on the public datasets (gated)
+
+As a researcher,
+I want the 8.1 fine-tune run on Padova (and CSI-Bench if time allows) on a CUDA server,
+So that the cross-room result holds beyond the own dataset.
+
+**Acceptance Criteria:**
+
+**Given** 8.1 beats frozen LWM in at least one `tor_vergata` `room_holdout` direction
+**Then** `experiments/padova_lwm_ft.yaml` runs under the Padova `room_holdout` plans with the 8.1 grid
+**And** `experiments/csi_bench_hp_lwm_ft.yaml` exists and runs only if time remains
+
+**Given** the gate fails
+**Then** the story is closed with the 8.1 result recorded as the finding, and no Padova runs happen
+
+**And** a short `docs/` note explains how to run on a rented CUDA server (`uv sync`, copying `data/`, `--device cuda`, copying `runs/` back)

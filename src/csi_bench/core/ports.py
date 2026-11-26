@@ -51,6 +51,10 @@ class FeatureExtractor(Protocol):
     # independent of window length, stride and room set); the runner then caches them per block
     # and passes them back as `extract_blocks(..., context=...)`, which must give the same output.
 
+    # Optional. `parallel_extraction = False` keeps a per-window extractor in-process even when
+    # `workers > 1` (default True: the runner may fork worker processes). Torch-model extractors
+    # set it: forking after torch/accelerator init is unsafe and each child would reload weights.
+
 
 class Pooler(Protocol):
     """Weight-free reduction of a window's per-packet rows to one vector (AD-8)."""

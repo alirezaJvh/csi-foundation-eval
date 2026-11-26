@@ -8,7 +8,10 @@ import numpy as np
 from csi_bench.core.ports import FeatureExtractor
 
 
-def check_feature_extractor(extractor: FeatureExtractor, windows: Sequence[np.ndarray]) -> None:
+def check_feature_extractor(
+    extractor: FeatureExtractor, windows: Sequence[np.ndarray], atol: float = 0
+) -> None:
+    """`atol` > 0 only for torch extractors: batched matmul is not bit-exact against one row."""
     batch = extractor.extract(windows)
     assert batch.values.dtype == np.float32
     assert batch.values.shape == (len(windows), len(batch.feature_names))
@@ -17,7 +20,7 @@ def check_feature_extractor(extractor: FeatureExtractor, windows: Sequence[np.nd
     for i, window in enumerate(windows):
         single = extractor.extract([window])
         assert single.feature_names == batch.feature_names
-        np.testing.assert_allclose(single.values, batch.values[i : i + 1], rtol=0, atol=0)
+        np.testing.assert_allclose(single.values, batch.values[i : i + 1], rtol=0, atol=atol)
     if getattr(extractor, "uses_context", False):
         _check_block_path(extractor, windows)
 

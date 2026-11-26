@@ -38,8 +38,11 @@ Opportunity plus research mandate. Pretrained deep models (wireless foundation m
   - **intent:** Researcher can repeat CAP-3 to CAP-5 and CAP-8 on public activity-recognition datasets. The supervisor verified Padova 80 MHz (Meneghello et al.) and CSI-Bench (2026-10-08); start with the one easier to import.
   - **success:** Each dataset gets a loader and its own report section with no change to the evaluation code. People counting (e.g. WiMANS) stays a separate, later use case.
 - **CAP-7**
-  - **intent:** Researcher can run other pretrained models frozen on the same data, splits and classifier heads as LWM: WavesFM, Mantis-8M, and an ImageNet-pretrained vision model. Watch-list models join once their weights are obtained (`candidate-models.md`).
+  - **intent:** Researcher can run other pretrained models frozen on the same data, splits and classifier heads as LWM: WavesFM and Mantis-8M (the ImageNet model was deferred 2026-11-25). Watch-list models join once their weights are obtained (`candidate-models.md`).
   - **success:** Each model reports the CAP-3 metrics for every room and setting, and adding a model needs only a new model adapter, not pipeline changes.
+- **CAP-9**
+  - **intent:** Researcher can fine-tune LWM on the same data, splits and metrics, to test whether freezing it explains the cross-room drop.
+  - **success:** `report` shows `lwm_ft` rows (last 2 layers, all layers) next to frozen LWM under `time_block` and `room_holdout` on `tor_vergata`, and on Padova if the gate passes.
 - **CAP-8**
   - **intent:** Researcher can measure out-of-distribution generalisation: train on one room and test on the other (r1→r2, r2→r1), for every method, with uncertainty on every test score.
   - **success:** `report` shows a cross-room section next to the within-room one, and every test score carries a confidence interval from a bootstrap over test recordings, so differences between methods can be judged.
@@ -49,7 +52,7 @@ Opportunity plus research mandate. Pretrained deep models (wireless foundation m
 - LWM v1.1 takes a single complex channel matrix (N antennas × SC subcarriers, N·SC ≤ 8196) split into 4×4 patches. A packet here is 4 (or 2) antennas × 234 subcarriers; LWM's own `patch_maker` zero-pads both axes. Details are in `lwm-models.md`.
 - The raw CSI must be rescaled before LWM: its amplitudes are around 10¹³, while LWM was trained on channels of order 1. Which rescaling to use is an experiment variable (see `preprocessing.md`).
 - LWM was pretrained only on simulated outdoor DeepMIMO channels, while this data is real indoor 802.11ac CSI. The domain gap is part of the finding and is reported, not hidden.
-- Every pretrained model is used as-is: frozen released weights with only a classifier head trained, and the same head family across models. No pretraining, fine-tuning or LoRA in this phase.
+- Every pretrained model is used as-is: frozen released weights with only a classifier head trained, and the same head family across models. No pretraining or LoRA. LWM fine-tuning is allowed only through CAP-9 (sprint-change-proposal-2026-11-25).
 - Window-based models (WavesFM, Mantis, ImageNet) take time × subcarrier amplitude windows. LWM takes per-packet matrices whose embeddings are pooled over the same windows, so every model is scored on identical windows.
 - Recordings are used at their saved sample rate, with no resampling. To guard against the sample rate standing in for the activity, report each recording's packet count. If the professor confirms the rates differ, rerun with the rates equalized as a check.
 - **Primary split:** contiguous train, validation and test blocks within each recording, separated by a gap longer than any window, so no window spans two blocks. Hyperparameters and variants are chosen on validation; test is scored once. A random split is used only for the paper-reproduction reference row.
@@ -59,25 +62,25 @@ Opportunity plus research mandate. Pretrained deep models (wireless foundation m
 - Build order: the classical harness comes first (it exercises split, windows, classifiers, sweeps and report on cheap features, and the supervisor needs it now); LWM embeddings may start right after data loading.
 - Variants run as separate experiments, not hard-coded choices: 2 vs 4 antennas, preprocessing variants, and window length (per-packet and several pooled lengths).
 - Model, preprocessing, windowing, classifier head and dataset must be switchable per experiment without rewriting the pipeline, and every reported number must trace back to its exact configuration.
-- Runs on the local CPU (Ryzen 7 6800-series, 11 GB RAM). No GPU dependency.
+- CPU by default (Ryzen 7 6800-series, 11 GB RAM). LWM embedding and fine-tuning may use MPS on the Mac or a rented CUDA server.
 - Public datasets are used only after the supervisor verifies them (Padova 80 MHz and CSI-Bench verified 2026-10-08).
 
 ## Non-goals
 
-- Pretraining or fine-tuning any model in this phase; see "Next phase (conditional)".
+- Pretraining any model, or fine-tuning models other than LWM, in this phase; see "Next phase (conditional)".
 - Large language model approaches (e.g. WirelessSenseLLM, Wi-Chat), and LWM-Spectro, which needs I/Q signals.
 - People counting, deferred until a verified public dataset with count labels exists.
 - Collecting new data or re-decoding raw pcaps, which are not available.
 - Real-time or deployed sensing system.
-- GPU or ROCm setup.
+- ROCm setup.
 
 ## Success signal
 
-- The supervisor receives a reproducible table comparing the pretrained deep models (LWM, WavesFM, Mantis-8M, an ImageNet model) with the classical ML pipeline on the own dataset (room 1, room 2, mixed), using the time-block split, next to the paper's random-split reference numbers, plus a cross-room table (CAP-8) and the same tables on each verified public dataset (CAP-6). Each row can be regenerated with one command from its saved configuration.
+- The supervisor receives a reproducible table comparing the pretrained deep models (LWM, WavesFM, Mantis-8M, and fine-tuned LWM rows) with the classical ML pipeline on the own dataset (room 1, room 2, mixed), using the time-block split, next to the paper's random-split reference numbers, plus a cross-room table (CAP-8) and the same tables on each verified public dataset (CAP-6). Each row can be regenerated with one command from its saved configuration.
 
 ## Next phase (conditional)
 
-Starts only if the frozen-model results (CAP-3, CAP-7) under CAP-8 justify it, e.g. frozen embeddings don't beat classical features across rooms. Candidates:
+Triggered 2026-11-25 for LWM fine-tuning only (CAP-9); the other candidates stay conditional. Starts only if the frozen-model results (CAP-3, CAP-7) under CAP-8 justify it, e.g. frozen embeddings don't beat classical features across rooms. Candidates:
 
 - Trainable self-supervised encoders (not LLMs): RF-JEPA, RF-BYOL, SimCLR on sanitized time × subcarrier tensors.
 - Transformer baselines as in CSI-Bench.

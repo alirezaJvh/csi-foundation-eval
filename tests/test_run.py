@@ -1003,6 +1003,29 @@ def test_parallel_extraction_matches_single_process(tmp_path, monkeypatch):
     assert m_one["seeds"] == m_many["seeds"]
 
 
+def test_extractor_can_opt_out_of_parallel_extraction(tmp_path, monkeypatch):
+    """`parallel_extraction = False` (torch extractors such as wavesfm) keeps it in-process."""
+    from csi_bench.adapters.extractors.amplitude_stats import AmplitudeStats
+    from csi_bench.runner import run as run_module
+
+    _make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_module, "_fork_is_safe", lambda log: True)
+    monkeypatch.setattr(AmplitudeStats, "parallel_extraction", False, raising=False)
+    calls: list[int] = []
+    original_parallel = run_module._extract_parallel
+
+    def spy_parallel(*args, **kwargs):
+        calls.append(1)
+        return original_parallel(*args, **kwargs)
+
+    monkeypatch.setattr(run_module, "_extract_parallel", spy_parallel)
+    changes = {"preprocessing": ["ant2"], "extractors": [{"name": "amplitude_stats"}]}
+    _, metrics = _run_capture(tmp_path, monkeypatch, "in_process", 3, **changes)
+    assert calls == []
+    assert "seeds" in metrics
+
+
 def test_loky_head_tuning_does_not_disable_parallel_extraction(tmp_path, monkeypatch):
     """A head-tuning run leaves loky housekeeping threads behind; the next run in the
     same process must still fork parallel extraction instead of falling back to slices."""

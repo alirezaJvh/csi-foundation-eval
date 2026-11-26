@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-07-2026 09:00
-last_updated: 2026-11-11
+last_updated: 2026-11-26
 project: master
 project_key: NOKEY
 tracking_system: file-system
@@ -65,6 +65,7 @@ development_status:
   # Remaining order 2026-11-02 (sprint-change-proposal-2026-11-02): 4.5, 6.2, 6.3, 6.4, Epic 7
   # Epic 6 stories renumbered 2026-11-05 so numbers follow execution order (old 6.3 -> 6.2, old 6.4 -> 6.3, old 6.2 -> 6.4)
   # Remaining order 2026-11-10 (sprint-change-proposal-2026-11-10): 6.5, 6.6, 6.7, Epic 7
+  # Remaining order 2026-11-25 (sprint-change-proposal-2026-11-25): 7.1, 7.2, 7.3 (Mac) in parallel with 8.1 (CUDA server), then 8.2 if gated in
   epic-4: in-progress
   4-1-readable-run-layout-and-report-section-per-protocol: done
   4-2-room-holdout-splitter: done
@@ -86,12 +87,16 @@ development_status:
   6-4-csi-bench-loader: done
   6-5-device-option-and-parallel-safe-dataset-cache: done
   6-6-padova-long-window-plan-and-classical-baseline: done
-  6-7-lwm-on-padova-and-csi-bench: in-progress
+  6-7-lwm-on-padova-and-csi-bench: done
   epic-6-retrospective: optional
 
-  epic-7: backlog
-  7-1-wavesfm-extractor: backlog
+  epic-7: in-progress
+  7-1-wavesfm-extractor: done
   7-2-mantis-8m-extractor: backlog
-  7-3-imagenet-vision-model-extractor: backlog
-  7-4-full-comparison-sweep: backlog
+  7-3-frozen-model-sweep: backlog
   epic-7-retrospective: optional
+
+  epic-8: backlog
+  8-1-trainable-path-and-lwm-fine-tune-on-own-dataset: backlog
+  8-2-lwm-fine-tune-on-public-datasets-gated: backlog
+  epic-8-retrospective: optional
