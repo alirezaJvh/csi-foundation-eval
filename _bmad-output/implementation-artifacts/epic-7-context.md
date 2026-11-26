@@ -30,6 +30,7 @@ Add WavesFM and Mantis-8M as frozen, per-window feature extractors so they appea
 - **Third-party code (WavesFM):** vendored into `adapters/extractors/wavesfm/_vendor/` (`models_vit.py`, `pos_embed.py`) from GitHub `AhmedTarek62/wavesfm` @ `0279d3b11afd7691f2565a8361a5d0d60b3ae363`; `_vendor/SOURCE.md` records URL, full sha, every local edit and constructor args. Only this adapter imports it. The `_vendor` hash enters `run_id`.
 - **Weights:** fetched with `huggingface_hub` at pinned full shas into `.cache/weights/`, loaded with `map_location="cpu"`. WavesFM: HF `ahmedaboulfo/wavesfm` @ `6a63011e7cbc4ea05ec664d02643e7330c9cc503` (`wavesfm-v1p0.pth`), key remap `vis_patch_embed.0.*` → `vis_patch_embed.*` done explicitly in the adapter; strict-load test allows only missing head keys and no unexpected keys. Mantis: HF `paris-noah/Mantis-8M` @ `bc7d5ab40c02133386a28e2c127f35c17c86901d` via the `mantis-tsfm` package.
 - **Pinned stack:** timm 1.0.30 exactly (WavesFM imports private `timm.models._manipulate`); mantis-tsfm 1.1.0; pandas 3.0.6 override because mantis-tsfm caps pandas.
+- **Packaged model (Mantis):** `mantis-tsfm` is an ordinary dependency imported only in `adapters/extractors/mantis.py` (single module, no `_vendor/`), with the weights revision pinned.
 - **Imports:** adapters import only `core` and their own `_vendor/`; enforced by import-linter.
 - **Selection:** `feature_selection` defaults to `null` for pretrained embeddings.
 

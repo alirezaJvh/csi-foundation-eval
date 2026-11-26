@@ -25,6 +25,7 @@ from csi_bench.adapters.extractors.wavesfm.adapter import (
 from csi_bench.config.experiment import compute_run_id, config_from_dict, resolved_body
 from csi_bench.core import registry
 from csi_bench.core.errors import ConfigError, ExtractorError
+from csi_bench.runner import run as run_module
 from csi_bench.runner.discover import discover
 from tests.contracts.extractor import check_feature_extractor
 
@@ -520,3 +521,16 @@ def test_run_id_body_carries_wavesfm_provenance(discovered):
     assert compute_run_id(config_from_dict(patch_mean)) != compute_run_id(config)
     small = {**BASE, "extractors": [{"name": "wavesfm", "params": {"batch_size": 8}}]}
     assert compute_run_id(config_from_dict(small)) == compute_run_id(config)
+
+
+def test_provenance_records_the_vendor_hash_weights_revision_and_package(discovered):
+    provenance = run_module.collect_provenance(config_from_dict(BASE), "id", "split", 1.0, [])
+    assert provenance["extractors"] == [
+        {
+            "name": "wavesfm",
+            "version": WavesFM.VERSION,
+            "vendor_hash": WavesFM.VENDOR_HASH,
+            "weights_revision": WEIGHTS_SHA,
+        }
+    ]
+    assert provenance["package_versions"]["timm"] == "1.0.30"

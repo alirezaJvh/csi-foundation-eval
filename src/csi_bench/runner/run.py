@@ -59,7 +59,19 @@ from csi_bench.core.windows import build_windows
 from csi_bench.runner.discover import discover
 from csi_bench.runner.intervals import run_intervals
 
-PACKAGES = ("numpy", "scikit-learn", "pandas", "pyarrow", "pydantic", "PyYAML", "torch")
+PACKAGES = (
+    "numpy",
+    "scikit-learn",
+    "pandas",
+    "pyarrow",
+    "pydantic",
+    "PyYAML",
+    "torch",
+    "timm",
+    "mantis-tsfm",
+    "huggingface-hub",
+    "safetensors",
+)
 DEFAULT_DEVICE = "cpu"
 DEVICES = ("cpu", "mps", "cuda")
 DEVICE_ENV = "CSI_BENCH_DEVICE"
@@ -440,6 +452,16 @@ def _warn_other_device(run_id: str, root: str | Path, device: str) -> None:
         )
 
 
+def _extractor_provenance(name: str) -> dict[str, Any]:
+    """Name and version of an extractor, plus its vendored-code hash and weights revision."""
+    cls: Any = registry.get("extractor", name)
+    entry: dict[str, Any] = {"name": name, "version": cls.VERSION}
+    for attr, key in (("VENDOR_HASH", "vendor_hash"), ("WEIGHTS_REVISION", "weights_revision")):
+        if hasattr(cls, attr):
+            entry[key] = getattr(cls, attr)
+    return entry
+
+
 def _step_version(name: str) -> int:
     cls: Any = registry.get("preprocess", name)
     return cls.VERSION
@@ -473,6 +495,7 @@ def collect_provenance(
         },
         "package_versions": _package_versions(),
         "split_hash": split_hash,
+        "extractors": [_extractor_provenance(spec.name) for spec in config.extractors],
         "preprocessing": [
             {
                 "name": spec.name,

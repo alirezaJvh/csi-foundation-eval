@@ -127,6 +127,7 @@ def test_happy_path_writes_all_artifacts(tmp_path, monkeypatch, capsys):
     provenance = json.loads(rs.provenance_path(run_id, root).read_text())
     assert provenance["split_hash"]
     assert "package_versions" in provenance
+    assert provenance["extractors"] == [{"name": "amplitude_stats", "version": 1}]
     assert provenance["device"] == "cpu"
     assert set(provenance["git"]) == {"commit", "dirty", "diff"}
     assert isinstance(provenance["git"]["dirty"], bool)
@@ -214,7 +215,9 @@ def test_real_data_run(tmp_path, monkeypatch, capsys):
 def test_provenance_git_state(monkeypatch):
     from csi_bench.config.experiment import ExperimentConfig
     from csi_bench.runner import run as run_module
+    from csi_bench.runner.discover import discover
 
+    discover()  # provenance names the config's extractors from the registry
     config = ExperimentConfig.model_validate(CONFIG)
     outputs = {
         ("status", "--porcelain"): " M file.py",
