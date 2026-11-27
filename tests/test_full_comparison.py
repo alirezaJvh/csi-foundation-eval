@@ -139,6 +139,8 @@ def test_foundation_items_are_frozen_amplitude_runs(items):
             assert c.seeds == [0] and c.role == "comparison"
             assert [s.name for s in c.preprocessing] == ["antennas"]  # no LWM rescale
             assert c.head.name in {"logreg", "mlp", "svm"}
+            if i >= 14:  # Mantis svm dropped on Padova and CSI-Bench (over an hour per run)
+                assert not (spec.name == "mantis" and c.head.name == "svm")
             if c.dataset == "csi_bench_hp":
                 assert _antennas(c) == 2
             variants.add((spec.name, tuple(sorted(spec.params.items())), _antennas(c)))
