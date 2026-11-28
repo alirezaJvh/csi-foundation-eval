@@ -36,12 +36,13 @@
 #   item 15: padova time_block gap 64, w20-50 stride 9, 3 rooms          10x2x4x3 = 240
 #   item 16: padova time_block gap 865, w173-865 stride w/2, 3 rooms     10x2x4x3 = 240
 #   item 17: csi_bench_hp time_block gap 610, w122-610 stride w/2, 8     10x1x4x8 = 320
-#   item 18: padova room_holdout, Mantis svm only (added back)             1x2x2x4x2 = 32
-#                                                                               new runs: 1472
+#   item 18: padova room_holdout, Mantis mean svm, C 0.1/1 only             1x2x1x4x2 = 16
+#                                                                               new runs: 1456
 # Items 14-17 pair head and extractor (@model, 10 pairs): Mantis has no svm there. Its RBF fit
 # on 2048 rand features took over an hour per Padova run (2026-11-28), so it was dropped.
-# Item 18 adds Mantis svm back for Padova cross-room only (2026-11-28), run after the rest.
-# Total 8008 runs (6536 existing + 1472 new).
+# Item 18 adds Mantis svm back for Padova cross-room only (2026-11-28): mean adapter (256
+# features) and C grid 0.1/1, since the rand RBF fit ran 3.5 h+ per run without finishing.
+# Total 7992 runs (6536 existing + 1456 new).
 # head.name is the outermost axis of items 12-17, so a complete logreg table exists first (as in
 # lwm.yaml); mlp and svm reuse the cached features of each (cell, antennas, extractor variant).
 # Mac estimate (--device mps, M-series, 2026-11-26), from timed runs of this file:
@@ -378,9 +379,9 @@ sweep:
     feature_selection: [null]
     stride: [9]
     head.name: [svm]
+    head.params.C_grid: [[0.1, 1.0]]  # without 10: the RBF fit on Mantis took hours per run
     preprocessing: *fm_antennas
     extractors:
-      - [{name: mantis, params: {embedding: cls, channel_adapter: rand}}]
       - [{name: mantis, params: {embedding: cls, channel_adapter: mean}}]
     window_len: *short_windows
     "@direction":
