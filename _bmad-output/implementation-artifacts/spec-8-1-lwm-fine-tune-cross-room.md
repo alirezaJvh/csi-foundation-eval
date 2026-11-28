@@ -78,6 +78,34 @@ context:
 - Given a finished `lwm_ft` run and `report`, then its row sits beside frozen `lwm` rows in the same direction columns.
 - Given `uv run lint-imports`, `ruff`, `ty` and `pytest`, then all pass.
 
+### Review Findings
+
+_Code review 2026-11-29: Blind Hunter, Edge Case Hunter, Verification Gap and Acceptance Auditor on 788b791 vs d3f9e3d._
+
+- [x] [Review][Patch] Nothing tests that lwm_ft trains on the runner's non-CPU device. If the `.to(device)` calls were dropped, MPS/CUDA runs would silently train on CPU while provenance still says `mps`/`cuda`. Add a `skipif`-guarded MPS/CUDA test, like `test_lwm.py::test_gpu_matches_cpu`, asserting parameter device and `provenance["device"]` [tests/test_lwm_ft.py]
+- [x] [Review][Patch] The trainer's val macro-F1 forces `labels=range(n_classes)`, so a class missing from val adds a zero. `tuning_val_macro_f1` then no longer matches the head path, which scores present labels only (`core/head_search.py:16`). Drop the `labels=` argument [src/csi_bench/adapters/trainers/lwm_ft/adapter.py:215]
+- [x] [Review][Patch] Both lwm_ft smoke tests skip on `.cache/weights`, which any model's weights create. On a machine with only Mantis/WavesFM weights they try an HF download instead of skipping. Check `.cache/weights/models--wi-lab--lwm-v1.1`, as in `test_lwm_ft.py` [tests/test_run.py:1650, tests/test_run.py:2076]
+- [x] [Review][Defer] `batch_size` counts windows. The transformer sees `batch_size × window_len` sequences, i.e. 3,904 at w122 with the default of 32, so `train_layers: all` on CSI-Bench may run out of memory on MPS or a rented GPU [experiments/csi_bench_hp_lwm_ft.yaml] — deferred: unverified (would be medium); settle it with one `all` epoch on the target device before the paid run
+- [x] [Review][Defer] AC3 is not literally clean. `ruff check` reports 356 errors, all in tracked `notebooks/`. `ty check` reports 12 diagnostics (`runner/intervals.py:22`, `tests/test_run.py:1138,1813,1817`, `tests/test_sweep.py:338`) — deferred: pre-existing, none introduced by this diff
+- [x] [Review][Defer] Spine drift: AD-3 (line 98) still lists `batch_size` as `affects_result=False`, contradicting the amended Boundaries and the code. AD-13's run-directory layout omits `seeds/<seed>/checkpoint.pt` and `provenance.trainer` [ARCHITECTURE-SPINE.md:98,250] — deferred: fix edits the architecture spine
+- [x] [Review][Defer] `epic-8-context.md` still describes the 8.2 gate as active and lists the Padova/CSI-Bench YAMLs as 8.2 deliverables. It still says `batch_size` is `affects_result=False` and leaves the vendor-reach question open. Sprint keys still say "own-dataset" / "gated" [_bmad-output/implementation-artifacts/epic-8-context.md] — deferred: fix edits context docs; update before speccing 8.2
+
+**Rejected:**
+- `rescore-report` would flag pre-8.1 runs as mismatches once `weighted_f1` exists (low): only on a new rescore migration. The fix adds key filtering to a one-off tool.
+- Old/mixed-seed runs keep `weighted_f1` null (low): the spec accepts NaN/null for old runs. The CSI-Bench comparison configs are new runs, so they get the field.
+- CUDA backward is non-deterministic (false): `_setup_runtime` sets `use_deterministic_algorithms(True)`, `CUBLAS_WORKSPACE_CONFIG` and the cudnn flags for every run (`runner/run.py:387`).
+- Provenance stores raw rather than resolved trainer params (low): this matches the extractor and preprocessing provenance convention. Resolved values are in `config.yaml` and the `run_id` body.
+- Report `_variant` uses raw trainer params (low): heads do the same. Not worth a special case.
+- Checkpoint has no `hidden`/`train_layers`/version and no `load` (low): `config.yaml` sits beside it, and reloading is outside the spec.
+- Training logs nothing per epoch and has no mid-run checkpoint (low): this adds plumbing. Per-epoch F1 and seconds are in provenance.
+- Weight decay applies to norms and biases (false): a design choice, not a defect.
+- `ConfigBuilder` has no `trainer()` (low): YAML is the supported path, and the spec does not ask for a builder.
+- Slug and label format the trainer part twice; `trainer_layers` falls back to `"default"` (low): cosmetic, single trainer today.
+- Test-only class can never be predicted (false): inherent to supervised training. The evaluator still scores it as a miss, which is correct.
+- Two report rows `lwm_ft[last_2]`/`lwm_ft[all]` rather than one `lwm_ft` (false): matches the spec's Code Map.
+- No CPU training test without the weights (low): the weights are cached here, so the tests run; random-init injection adds a parameter.
+- Spec says `status: done` while sprint says `review` (false): normal workflow state before review closes.
+
 ## Design Notes
 
 Tokenisation (`patch_maker`) stays numpy and is applied per batch to the preprocessed windows; gradients start at token embeddings. Forward per window: tokens `(B·W, P+1, 32)` → LWM → CLS `(B·W,128)` → reshape `(B,W,128)` → mean/std over W → MLP(256→hidden→classes). The embedding stays `cls`, the best frozen setting.

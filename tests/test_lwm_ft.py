@@ -325,3 +325,45 @@ def test_last_2_keeps_the_frozen_part_deterministic_in_train_mode():
 def test_batch_size_needs_two_rows():
     with pytest.raises(ValueError):
         LwmFt.Params(train_layers="last_2", batch_size=1)
+
+
+def test_val_macro_f1_counts_only_the_classes_present_like_the_head_search():
+    """A train-only class missing from val adds no zero (`core/head_search.py` scores the same)."""
+    y = np.array([0, 0, 1, 1])
+    assert ft._macro_f1(y, y) == 1.0
+
+
+def _accelerators() -> list[str]:
+    found = []
+    if torch.backends.mps.is_available():
+        found.append("mps")
+    if torch.cuda.is_available():
+        found.append("cuda")
+    return found
+
+
+@needs_weights
+@pytest.mark.parametrize(
+    "device",
+    _accelerators()
+    or [pytest.param("gpu", marks=pytest.mark.skip(reason="no mps or cuda device"))],
+)
+def test_training_follows_the_runners_default_device(at_root, monkeypatch, device):
+    """Under the runner's device and determinism flags, as `_setup_runtime` sets them."""
+    if device == "cuda":
+        monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    train, y, val, y_val, test = _data()
+    previous = torch.get_default_device()
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    torch.set_default_device(device)
+    torch.use_deterministic_algorithms(True)
+    try:
+        torch.manual_seed(0)
+        model = _trainer(max_epochs=1).fit(train, y, val, y_val, seed=0)
+        predictions = model.predict(test)
+    finally:
+        torch.use_deterministic_algorithms(deterministic)
+        torch.set_default_device(previous)
+    assert next(model.net.parameters()).device.type == device
+    assert model.provenance["device"].startswith(device)
+    assert set(np.unique(predictions)) <= {0, 1}

@@ -1647,7 +1647,10 @@ def test_rerun_saved_per_packet_config_same_run_id(tmp_path, monkeypatch, capsys
     assert _run_id(capsys) == run_id
 
 
-@pytest.mark.skipif(not (ROOT / ".cache/weights").is_dir(), reason="LWM weights not downloaded")
+@pytest.mark.skipif(
+    not (ROOT / ".cache/weights/models--wi-lab--lwm-v1.1").is_dir(),
+    reason="LWM weights not downloaded",
+)
 def test_real_lwm_end_to_end(tmp_path, monkeypatch, capsys):
     _make_project(tmp_path)
     monkeypatch.chdir(tmp_path)
@@ -2073,7 +2076,10 @@ def _trainer_config_file(tmp_path: Path, split: str, **changes) -> str:
     return str(path)
 
 
-@pytest.mark.skipif(not (ROOT / ".cache/weights").is_dir(), reason="LWM weights not downloaded")
+@pytest.mark.skipif(
+    not (ROOT / ".cache/weights/models--wi-lab--lwm-v1.1").is_dir(),
+    reason="LWM weights not downloaded",
+)
 def test_lwm_ft_smoke_run_writes_metrics_checkpoint_and_report_row(tmp_path, monkeypatch, capsys):
     import hashlib
 

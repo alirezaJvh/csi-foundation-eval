@@ -186,3 +186,10 @@
 
 - Weights cache `.cache/weights` is relative to the working directory in Mantis, LWM and WavesFM; a run from another directory re-downloads or fails offline, `hf_hub_download` errors surface raw mid-run (not as `ExtractorError`), and tests needing the network carry no marker.
 - `epic-7-context.md`: the new "Packaged model (Mantis)" bullet contradicts the Imports rule ("adapters import only `core` and their own `_vendor/`"); reword the Imports rule to allow pinned packaged models. lint-imports passes, so only the doc wording is off.
+
+## Deferred from: code review of spec-8-1-lwm-fine-tune-cross-room (2026-11-29)
+
+- lwm_ft `batch_size` counts windows, so the transformer sees `batch_size × window_len` sequences per step (3,904 at CSI-Bench w122, default 32). `train_layers: all` may run out of memory on MPS or a rented GPU. Unverified (would be medium): run one `all` epoch of `csi_bench_hp_lwm_ft.yaml` on the target device before the paid sweep, and lower `batch_size` if needed.
+- AC3 gates not literally clean (pre-existing): `ruff check` reports 356 errors in tracked `notebooks/`. `ty check` reports 12 diagnostics in `runner/intervals.py:22`, `tests/test_run.py:1138,1813,1817` and `tests/test_sweep.py:338`.
+- `ARCHITECTURE-SPINE.md` AD-3 (line 98) still lists `batch_size` as `affects_result=False`, though trainers' `batch_size` affects `run_id`. AD-13's run-directory layout omits `seeds/<seed>/checkpoint.pt` and `provenance.trainer`.
+- `epic-8-context.md` is stale: it still describes the 8.2 gate as active, lists the Padova/CSI-Bench YAMLs as 8.2 deliverables, says `batch_size` is `affects_result=False` and leaves the vendor-reach question open. The sprint keys `8-1-...-own-dataset` and `8-2-...-gated` no longer match the scope. Update before speccing 8.2.

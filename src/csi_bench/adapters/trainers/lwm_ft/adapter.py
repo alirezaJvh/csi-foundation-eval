@@ -210,10 +210,9 @@ def batch_bounds(n: int, batch_size: int) -> list[tuple[int, int]]:
     return bounds
 
 
-def _macro_f1(y_true: np.ndarray, y_pred: np.ndarray, n_classes: int) -> float:
-    return float(
-        f1_score(y_true, y_pred, labels=list(range(n_classes)), average="macro", zero_division=0)
-    )
+def _macro_f1(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """Over the classes present, as the head search scores val (`core/head_search.py`)."""
+    return float(f1_score(y_true, y_pred, average="macro", zero_division=0))
 
 
 def _snapshot(net: nn.Module) -> dict[str, torch.Tensor]:
@@ -332,7 +331,7 @@ class LwmFt:
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
                 optimizer.step()
-            score = _macro_f1(y_val, _predict_indices(net, val_windows, p.batch_size), len(classes))
+            score = _macro_f1(y_val, _predict_indices(net, val_windows, p.batch_size))
             history.append(score)
             epoch_seconds.append(time.monotonic() - started)
             if score > best_score:
