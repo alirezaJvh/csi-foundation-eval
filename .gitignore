@@ -45,3 +45,6 @@ _bmad/
 # Public datasets
 data/padova/
 data/csi_bench
+
+# thesis LaTeX draft (kept out of git)
+thesis/
