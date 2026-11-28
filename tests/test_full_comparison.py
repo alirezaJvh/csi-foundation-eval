@@ -32,7 +32,7 @@ SOURCES: dict[int, tuple[str, int | None]] = {
     11: ("csi_bench_hp_lwm.yaml", None),
 }
 CLASSICAL_GRIDS = (0, 1, 5, 6, 7, 10)
-FOUNDATION = (12, 13, 14, 15, 16, 17)
+FOUNDATION = (12, 13, 14, 15, 16, 17, 18)
 FOUNDATION_EXTRACTORS = {"wavesfm", "mantis"}
 
 
@@ -139,7 +139,8 @@ def test_foundation_items_are_frozen_amplitude_runs(items):
             assert c.seeds == [0] and c.role == "comparison"
             assert [s.name for s in c.preprocessing] == ["antennas"]  # no LWM rescale
             assert c.head.name in {"logreg", "mlp", "svm"}
-            if i >= 14:  # Mantis svm dropped on Padova and CSI-Bench (over an hour per run)
+            if 14 <= i <= 17:  # Mantis svm dropped there (over an hour per run); item 18 adds it
+                # back for Padova cross-room only
                 assert not (spec.name == "mantis" and c.head.name == "svm")
             if c.dataset == "csi_bench_hp":
                 assert _antennas(c) == 2
