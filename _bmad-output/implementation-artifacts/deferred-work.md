@@ -193,3 +193,12 @@
 - AC3 gates not literally clean (pre-existing): `ruff check` reports 356 errors in tracked `notebooks/`. `ty check` reports 12 diagnostics in `runner/intervals.py:22`, `tests/test_run.py:1138,1813,1817` and `tests/test_sweep.py:338`.
 - `ARCHITECTURE-SPINE.md` AD-3 (line 98) still lists `batch_size` as `affects_result=False`, though trainers' `batch_size` affects `run_id`. AD-13's run-directory layout omits `seeds/<seed>/checkpoint.pt` and `provenance.trainer`.
 - `epic-8-context.md` is stale: it still describes the 8.2 gate as active, lists the Padova/CSI-Bench YAMLs as 8.2 deliverables, says `batch_size` is `affects_result=False` and leaves the vendor-reach question open. The sprint keys `8-1-...-own-dataset` and `8-2-...-gated` no longer match the scope. Update before speccing 8.2.
+
+## Deferred from: spec-8-2-lwm-fine-tune-runs-on-mac (2026-11-29)
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-8-2-lwm-fine-tune-runs-on-mac.md`
+  summary: `epics.md` Story 8.1/8.2 headings, the 8.2 gate ACs and the "8.1 runs on a CUDA server" line (lines ~164, 1010, 1040-1056) still describe the old plan.
+  evidence: 8.1 dropped the gate and shipped all three configs; 8.2 is now staged MPS runs. Editing `epics.md` invalidates the cached `epic-8-context.md`, so fix it together with a context regeneration.
+- source_spec: `_bmad-output/implementation-artifacts/spec-8-2-lwm-fine-tune-runs-on-mac.md`
+  summary: `lwm_ft` logs nothing per epoch, so a stalled multi-hour run looks the same as a healthy one in `run.log`.
+  evidence: the runner logs one line after `fit` returns (`runner/run.py:1194`); the adapter has no logging. A per-epoch log line would be a code change.

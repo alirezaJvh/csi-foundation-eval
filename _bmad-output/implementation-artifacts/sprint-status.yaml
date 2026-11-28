@@ -97,6 +97,6 @@ development_status:
   epic-7-retrospective: optional
 
   epic-8: in-progress
-  8-1-trainable-path-and-lwm-fine-tune-on-own-dataset: done
-  8-2-lwm-fine-tune-on-public-datasets-gated: backlog
+  8-1-lwm-fine-tune-cross-room: done
+  8-2-lwm-fine-tune-runs-on-mac: review
   epic-8-retrospective: optional

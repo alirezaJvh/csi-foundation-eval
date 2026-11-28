@@ -8,8 +8,8 @@ Fine-tune LWM v1.1 end to end with a classifier head on the same splits, windows
 
 ## Stories
 
-- Story 8.1: Trainable-model path and LWM fine-tune on the own dataset
-- Story 8.2: LWM fine-tune on the public datasets (gated)
+- Story 8.1: LWM fine-tune, cross-room on all three datasets (trainer, configs, CSI-Bench E05 plan) — done
+- Story 8.2: LWM fine-tune runs on the Mac (MPS), staged — runbook `docs/running-lwm-fine-tune.md`
 
 ## Requirements & Constraints
 
@@ -20,24 +20,24 @@ Fine-tune LWM v1.1 end to end with a classifier head on the same splits, windows
 - **Inputs match the best frozen LWM:** preprocessing `lwm_rescale_phase`, `ant2`, the best frozen-LWM window length, seed 0 (seeds 1–2 only if time allows).
 - **Provenance must record:** checkpoint hash, epochs run, per-epoch and total time, and the device. Checkpoints are saved under `runs/` (gitignored).
 - **Test suite:** a tiny smoke config (1 epoch, few windows) runs on CPU.
-- **Grid scope — note a newer user decision (2026-11-28) that overrides the written 8.1 grid; confirm when speccing:** fine-tuning runs **cross-room only** (`room_holdout`), with no `time_block` fine-tune runs, on tor_vergata, Padova and CSI-Bench. CSI-Bench has only a `time_block` split today, so it needs a new cross-environment split (train on some environments, test on a held-out one). The written plan instead has 8.1 on tor_vergata `time_block` + both `room_holdout` directions, and 8.2 on Padova `room_holdout` with CSI-Bench only if time remains.
-- **8.2 gate:** 8.2 runs only if 8.1 beats frozen LWM in at least one tor_vergata `room_holdout` direction. If not, close 8.2 with the 8.1 result recorded as the finding and no public-dataset runs. Raise the gate for the user to confirm.
-- **8.2 deliverables:** `experiments/padova_lwm_ft.yaml` (8.1 grid under Padova `room_holdout` plans), `experiments/csi_bench_hp_lwm_ft.yaml`, and a short `docs/` note on running on a rented CUDA server (`uv sync`, copy `data/`, `--device cuda`, copy `runs/` back).
-- **Risk:** 19 recordings can overfit; early stopping and the gate both matter. Server time costs money, so check 8.1 on the Mac (MPS) with a tiny run first.
+- **Grid scope (decided 2026-11-28, built in 8.1):** cross-room only (`room_holdout`), no `time_block` fine-tune runs. `experiments/tor_vergata_lwm_ft.yaml` (r1→r2, r2→r1, w10 stride 1), `experiments/padova_lwm_ft.yaml` (bedroom→living_room, bedroom→laboratory, w10 stride 9), `experiments/csi_bench_hp_lwm_ft.yaml` (official HAR cross-env split: E01–E04, E06, E27 → E05, plan `fac6f49a120e`, w122 stride 61). Each sweeps `train_layers: last_2 | all`, seed 0.
+- **No 8.2 gate:** dropped by the user in 8.1 (2026-11-28); all three configs run.
+- **8.2 (decided 2026-11-29):** run the three sweeps on the Mac (M5 Pro, MPS), staged: tor_vergata first; Padova and CSI-Bench only after the user reviews tor_vergata. Measured worst case at the 20-epoch cap: tor_vergata ≈5 h, Padova ≈12.5 h per target, CSI-Bench ≈28 h; `all` on CSI-Bench peaks ≈10 GiB on MPS. A rented CUDA server is optional (speed only). Runbook: `docs/running-lwm-fine-tune.md`.
+- **Risk:** 19 recordings can overfit; early stopping matters. Both Padova targets train on the same bedroom train/val, so they train the same model twice (accepted cost).
 
 ## Technical Decisions
 
 - **New `Trainer` port (a spine amendment to the fixed port list).** A `Trainer` adapter (`trainers/lwm_ft`) takes train and validation windows after the preprocessing chain and returns a fitted predictor. The runner scores it with the same evaluator and results store as heads. `method: lwm_ft` must reuse splitter, windower, preprocessing chain, evaluator, results store and `report` with **no change to them** — no second pipeline.
-- **Adapter rules apply:** self-registration via `@register`, pydantic `Params`, integer `VERSION` bumped on output-changing edits, all params validated before any stage runs. `train_layers` is a result-affecting param; `batch_size`, `threads`, `device` are `affects_result=False`. `run_id` hashes the resolved config, adapter `VERSION`s and `_vendor/` hashes.
+- **Adapter rules apply:** self-registration via `@register`, pydantic `Params`, integer `VERSION` bumped on output-changing edits, all params validated before any stage runs. `train_layers` and the trainer's `batch_size` affect `run_id` (batch size changes BatchNorm statistics and optimiser steps); the trainer has no device or thread params (both come from the runner). `run_id` hashes the resolved config, adapter `VERSION`s and `_vendor/` hashes.
 - **Device and seeds come from the runner** (`cpu` default; `--device`/`CSI_BENCH_DEVICE` for `mps`/`cuda`; never changes `run_id`). Adapters never set device, threads, determinism flags or global RNGs. Same device reproduces metrics; across devices only floating-point noise differences are acceptable.
 - **Frozen vs trainable:** frozen extractors stay in `eval()` + `inference_mode()` with the checksum contract test; only `Trainer` adapters update weights.
-- **Vendored code:** `lwm_ft` reuses the existing `lwm` vendor code (model def + `patch_maker`, `module.` prefix stripped, `map_location="cpu"`, `make_sample` never called), with weights at the pinned HF sha in `.cache/weights/`. Note the tension with the rule that an adapter imports only `core` and its own `_vendor/` — resolve how `lwm_ft` reaches the `lwm` vendor code without breaking import-linter contracts.
+- **Vendored code:** `lwm_ft` keeps its own byte-identical copy of the `lwm` `_vendor/` (model def + `patch_maker`, `module.` prefix stripped, `map_location="cpu"`, `make_sample` never called), same `VENDOR_HASH`, so no cross-adapter import. Weights at the pinned HF sha in `.cache/weights/`.
 - **Results layout:** `runs/<dataset>/<splitter>/<slug>--<run_id>/…`, defined only in `core/results_schema.py`. `report` cells show the variant with the best tuning-stage val macro-F1 and its test score with CI; `room_holdout` sections have direction columns; dirty runs are excluded by default.
 - **Sweeps** use an explicit `sweep:` block of dotted paths; `seeds` cannot be swept; sweeps are resumable and failure-isolated.
 - **Quality gates:** ruff and ty pass (`_vendor/` excluded); the new port gets a contract test that its adapters run.
 
 ## Cross-Story Dependencies
 
-- 8.2 depends on 8.1's trainable path, its grid, and its gate result.
+- 8.2 depends on 8.1's trainer and its three configs.
 - Builds on: Epic 4 (`room_holdout` splitter, bootstrap CIs, readable run layout), Epic 5 (frozen LWM extractor, vendor code, `lwm_rescale_phase` preset, best frozen window), Epic 6 (Padova/CSI-Bench loaders, device option and parallel-safe cache from 6.5, Padova long-window plans), Epic 7.3 (frozen-model sweep runs on the Mac in parallel; `lwm_ft` rows sit beside those results).
-- A CSI-Bench cross-environment split (if the cross-room-only scope is confirmed) is new splitter/plan work, not just a config.
+- The CSI-Bench cross-environment plan (`fac6f49a120e`) and its frozen-LWM and classical comparison configs (`experiments/csi_bench_hp_cross_env.yaml`) were added in 8.1.

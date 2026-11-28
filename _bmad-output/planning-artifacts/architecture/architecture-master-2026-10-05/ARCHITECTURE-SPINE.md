@@ -95,7 +95,7 @@ flowchart TB
   - Each adapter registers itself with `@register("<stage>", "<name>")` from `core/registry.py`.
   - The runner discovers adapters by importing `csi_bench.adapters` with `pkgutil.walk_packages`. Adding an adapter means adding its module; deleting the module removes it.
   - Each adapter declares a pydantic `Params` model and an integer `VERSION`. `VERSION` is bumped whenever a code change can change its output.
-  - Params whose values don't affect results (`batch_size`, `threads`, `device`) are marked `affects_result=False`.
+  - Params whose values don't affect results (`threads`, `device`, and an extractor's inference `batch_size`) are marked `affects_result=False`. A trainer's `batch_size` affects results (BatchNorm statistics, optimiser steps), so it is part of `run_id` (Story 8.1).
   - All params are validated before any stage runs.
 
 ### AD-4 — Immutable data contracts with fixed shapes
@@ -247,7 +247,7 @@ flowchart TB
 - **Binds:** `ResultsStore`, `runner`, `report`, `results_api`, notebooks
 - **Prevents:** untraceable results, two readers of the store disagreeing on its layout, picking variants by test score, and thesis numbers produced in notebooks
 - **Rule:**
-  - **Run directory.** Each run writes `runs/<dataset>/<splitter>/<slug>--<run_id>/{config.yaml, status.json, metrics.json, seeds/<seed>/predictions.parquet, provenance.json, run.log}`.
+  - **Run directory.** Each run writes `runs/<dataset>/<splitter>/<slug>--<run_id>/{config.yaml, status.json, metrics.json, seeds/<seed>/predictions.parquet, provenance.json, run.log}`. Trainer runs (AD-19) also write `seeds/<seed>/checkpoint.pt` (the best-val weights).
     - `slug` = `<extractors>-<selector>-<head>-<rooms>-w<window_len>`, sanitised to `[a-z0-9_+-]`.
     - `run_id` stays the identity (AD-5): lookups, deduplication and resuming use it, and the slug is only for readability.
     - The layout is defined only in `core/results_schema.py`.
@@ -258,6 +258,7 @@ flowchart TB
     - `split_hash`, cache keys and weights revisions
     - fitted preprocessing state
     - LWM input amplitude statistics, which document the domain gap
+    - for trainer runs, `trainer`: name, version, vendor hash, weights revision, params, and per seed the checkpoint sha256, epochs run, per-epoch and total seconds, and the device (AD-19)
     - duration
   - **Schemas.** The paths and schemas of all files and of `runs/index.parquet` are defined once in `core/results_schema.py`. Both `ResultsStore` and `results_api` use it.
   - **`csi-bench report`** is the only producer of the CAP-5 table:
@@ -446,7 +447,7 @@ There is a single environment, the local machine, with no services. The only run
 | Sample-rate equalization | Only if the professor confirms the rates differ. It would be a `tor_vergata` variant (AD-4). |
 | Parallel run execution | Not needed: queued sequential sweeps fit the workflow. Revisit if a sweep doesn't finish overnight. |
 | Experiment-tracking UI (e.g. MLflow) | `index.parquet` and notebooks are enough for now. A UI could be added later as a second `ResultsStore` adapter. |
-| GPU / cloud execution | Done for MPS and CUDA (AD-12, Story 6.5). Rented servers are documented in Story 8.2. |
+| GPU / cloud execution | Done for MPS and CUDA (AD-12, Story 6.5). Running the LWM fine-tune sweeps (Mac/MPS, optional rented CUDA) is documented in `docs/running-lwm-fine-tune.md` (Story 8.2). |
 | ImageNet extractor | Deferred 2026-11-25. If it is added, pick the backbone and pin its weights revision in the Stack (AD-15). |
 
 ## Open Questions
