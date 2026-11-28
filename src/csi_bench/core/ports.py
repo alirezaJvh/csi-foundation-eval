@@ -90,6 +90,44 @@ class Head(Protocol):
         ...
 
 
+class TrainedModel(Protocol):
+    """A model fitted by a `Trainer`: predicts windows, reports its val score and provenance."""
+
+    val_score: float  # val macro-F1 of the selected (best-val) state
+    provenance: dict  # JSON-able: epochs run, timing, device, ... (no weights)
+
+    def predict(self, windows: Sequence[np.ndarray]) -> np.ndarray:
+        """Return predicted integer labels for complex64 `(antennas, packets, subcarriers)`."""
+        ...
+
+    def save(self, path: str) -> None:
+        """Write the selected weights to `path` (the runner owns where, and hashes the file)."""
+        ...
+
+
+class Trainer(Protocol):
+    """Trains a model end to end on preprocessed windows (AD-19).
+
+    It sees train and val windows only; val may only select (early stopping). Test windows are
+    passed to `TrainedModel.predict` once, after fitting. Device and global seeds come from the
+    runner; `seed` drives the trainer's own generators.
+    """
+
+    VERSION: int
+    min_window_len: int
+
+    def fit(
+        self,
+        train_windows: Sequence[np.ndarray],
+        train_y: np.ndarray,
+        val_windows: Sequence[np.ndarray],
+        val_y: np.ndarray,
+        seed: int,
+    ) -> TrainedModel:
+        """Train on train windows, select on val windows, return the fitted model."""
+        ...
+
+
 class FeatureSelector(Protocol):
     """Column selector fitted on train and val rows only; test is only ever transformed."""
 

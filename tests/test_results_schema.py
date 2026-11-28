@@ -135,5 +135,8 @@ def test_index_schema_gains_interval_fields_at_the_end():
         "test_accuracy_hi",
         "single_recording_classes",
     ]
+    weighted = [name for name, _ in rs.WEIGHTED_FIELDS]
+    assert names[-len(weighted) :] == weighted
+    names = names[: -len(weighted)]
     assert names[-len(added) :] == added
     assert names[: -len(added)][-1] == "test_accuracy_std"

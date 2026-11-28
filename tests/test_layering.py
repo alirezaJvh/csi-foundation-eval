@@ -37,6 +37,16 @@ def test_project_contracts_pass():
             "import csi_bench.adapters.storage.feature_cache\n",
             "only the runner uses storage adapters",
         ),
+        (
+            "adapters/trainers/bad.py",
+            "import csi_bench.adapters.storage.feature_cache\n",
+            "only the runner uses storage adapters",
+        ),
+        (
+            "adapters/trainers/bad.py",
+            "import csi_bench.adapters.extractors.lwm.adapter\n",
+            "adapters never import each other",
+        ),
         ("config/bad.py", "import csi_bench.adapters\n", "only runner imports adapters"),
     ],
 )

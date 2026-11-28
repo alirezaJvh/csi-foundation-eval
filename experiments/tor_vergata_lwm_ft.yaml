@@ -1,0 +1,21 @@
+# LWM fine-tune, cross-room only (Story 8.1, AD-19): tor_vergata room_holdout, both directions.
+# 2 train_layers (last_2, all) x 2 directions = 4 runs, seed 0.
+# Inputs match the frozen LWM runs of lwm.yaml: ant2, lwm_rescale_phase, embedding cls,
+# mean_std pooling (inside the trainer: CLS rows of the window -> [mean | std]), w10 stride 1
+# (w10 is the best frozen-LWM room_holdout window). Validation comes from the train room only.
+# The trainer replaces extractors, pooler, feature_selection and head: they are absent here.
+# Run on CUDA or MPS: `csi-bench sweep experiments/tor_vergata_lwm_ft.yaml --device cuda`.
+dataset: tor_vergata
+split: "1e8688472a1f"  # room_holdout, train r1 / test r2
+selection: {rooms: [r1, r2]}
+preprocessing: [ant2, lwm_rescale_phase]
+window_len: 10
+stride: 1
+trainer: {name: lwm_ft, params: {train_layers: last_2}}
+seeds: [0]
+role: comparison
+sweep:
+  trainer.params.train_layers: [last_2, all]
+  split:
+    - "1e8688472a1f"  # room_holdout, r1→r2
+    - "c4faaf799ad5"  # room_holdout, r2→r1

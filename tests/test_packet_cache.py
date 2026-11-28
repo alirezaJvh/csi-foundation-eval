@@ -49,6 +49,7 @@ def features() -> PacketFeatures:
 
 def key(changes=None, fitted=None, recording="tor_vergata/r1_empty", sha="abc", device=None) -> str:
     config = config_from_dict({**BASE, **(changes or {})})
+    assert config.extractors is not None
     args = (config, config.extractors[0], fitted or FITTED, recording, sha)
     return packet_cache_key(*args) if device is None else packet_cache_key(*args, device=device)
 

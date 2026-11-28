@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-07-2026 09:00
-last_updated: 2026-11-26
+last_updated: 2026-11-28
 project: master
 project_key: NOKEY
 tracking_system: file-system
@@ -96,7 +96,7 @@ development_status:
   7-3-frozen-model-sweep: review
   epic-7-retrospective: optional
 
-  epic-8: backlog
-  8-1-trainable-path-and-lwm-fine-tune-on-own-dataset: backlog
+  epic-8: in-progress
+  8-1-trainable-path-and-lwm-fine-tune-on-own-dataset: review
   8-2-lwm-fine-tune-on-public-datasets-gated: backlog
   epic-8-retrospective: optional

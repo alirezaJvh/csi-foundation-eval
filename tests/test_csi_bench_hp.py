@@ -8,6 +8,7 @@ from scipy.io import loadmat, savemat
 
 from csi_bench.adapters.datasets import csi_bench_hp
 from csi_bench.adapters.datasets.csi_bench_hp import CsiBenchHp
+from csi_bench.adapters.splitters.room_holdout import RoomHoldout
 from csi_bench.adapters.splitters.time_block import TimeBlock
 from csi_bench.core.errors import DataError
 from csi_bench.core.splitplan import load_split_plan
@@ -258,3 +259,19 @@ def test_real_dataset():
     long = TimeBlock(TimeBlock.Params(gap_packets=610)).split(recs, "csi_bench_hp")
     assert long.split_hash == "d6b97e4f25b3"  # the Mac long-window plan (commit 05237c4)
     assert load_split_plan(COMMITTED / "d6b97e4f25b3.json", recs) == long
+    # Story 8.1: the official HAR cross-env protocol (CSI-Bench `test_cross_env.json`, paper
+    # App. A.9 "Cross-Environment: E05"): train E01-E04 E06 E27 (val from these), test E05
+    cross_env = RoomHoldout(
+        RoomHoldout.Params(
+            train_rooms=["E01", "E02", "E03", "E04", "E06", "E27"],
+            test_rooms=["E05"],
+            gap_packets=610,
+        )
+    ).split(recs, "csi_bench_hp")
+    assert cross_env.split_hash == "fac6f49a120e"
+    assert list(cross_env.params["fractions"]) == [0.75, 0.25]
+    assert load_split_plan(COMMITTED / "fac6f49a120e.json", recs) == cross_env
+    e05 = {r.recording_id for r in recs if r.room == "E05"}
+    for rid, blocks in cross_env.blocks.items():
+        assert (blocks["test"] != (0, 0)) == (rid in e05)
+        assert (blocks["train"] == (0, 0)) == (rid in e05)

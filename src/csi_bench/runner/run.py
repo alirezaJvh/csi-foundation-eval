@@ -1,5 +1,6 @@
 """Orchestrate one experiment config end-to-end and write its run directory (AD-13)."""
 
+import hashlib
 import importlib.metadata
 import json
 import logging
@@ -31,6 +32,7 @@ from csi_bench.adapters.storage.packet_cache import NpzPacketCache
 from csi_bench.config.experiment import (
     ExperimentConfig,
     compute_run_id,
+    config_document,
     context_cache_key,
     feature_cache_key,
     load_config,
@@ -476,11 +478,13 @@ def collect_provenance(
     feature_cache: Sequence[dict] = (),
     input_stats: Mapping[str, Mapping[str, Mapping[str, float]]] | None = None,
     device: str = DEFAULT_DEVICE,
+    trainer_seeds: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Git state, package versions, split hash and duration for `provenance.json` (AD-13).
 
     `input_stats` (per-packet extractors only) maps extractor -> recording_id -> amplitude
-    statistics of its input, which document the domain gap.
+    statistics of its input, which document the domain gap. `trainer_seeds` (trainer runs
+    only) maps a seed to its checkpoint hash, epochs run, timing and device (AD-19).
     """
     status = _git(["status", "--porcelain"])
     dirty = bool(status)
@@ -495,7 +499,7 @@ def collect_provenance(
         },
         "package_versions": _package_versions(),
         "split_hash": split_hash,
-        "extractors": [_extractor_provenance(spec.name) for spec in config.extractors],
+        "extractors": [_extractor_provenance(spec.name) for spec in config.extractors or []],
         "preprocessing": [
             {
                 "name": spec.name,
@@ -513,12 +517,28 @@ def collect_provenance(
     }
     if input_stats:
         provenance["extractor_input_stats"] = {k: dict(v) for k, v in input_stats.items()}
+    if config.trainer is not None:
+        provenance["trainer"] = {
+            **_trainer_provenance(config.trainer.name),
+            "params": config.trainer.params,
+            "seeds": {str(seed): dict(record) for seed, record in (trainer_seeds or {}).items()},
+        }
     return provenance
+
+
+def _trainer_provenance(name: str) -> dict[str, Any]:
+    """Name and version of a trainer, plus its vendored-code hash and weights revision."""
+    cls: Any = registry.get("trainer", name)
+    entry: dict[str, Any] = {"name": name, "version": cls.VERSION}
+    for attr, key in (("VENDOR_HASH", "vendor_hash"), ("WEIGHTS_REVISION", "weights_revision")):
+        if hasattr(cls, attr):
+            entry[key] = getattr(cls, attr)
+    return entry
 
 
 def _validate_extractors(config: ExperimentConfig, recordings: Sequence[Recording]) -> None:
     antennas = {rec.csi.shape[0] for rec in recordings}
-    for i, spec in enumerate(config.extractors):
+    for i, spec in enumerate(config.extractors or []):
         cls: Any = registry.get("extractor", spec.name)
         required = getattr(cls, "requires", {}) or {}
         wanted = required.get("n_antennas", "any")
@@ -554,7 +574,7 @@ def _extract(
     slices: list[np.ndarray] | None = None
     columns: list[np.ndarray] = []
     names: list[str] = []
-    for spec in config.extractors:
+    for spec in config.extractors or []:
         ext_cls: Any = registry.get("extractor", spec.name)
         if getattr(ext_cls, "granularity", None) == "per_packet":
             if packet_cache is None:
@@ -788,6 +808,7 @@ def _run_seed(
     run_id: str,
     root: str | Path,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any] | None, float]:
+    assert config.head is not None  # config validation: extractors + head, or a trainer
     head_cls: Any = registry.get("head", config.head.name)
     train_i, val_i, test_i = (index_by_split[part] for part in PARTS)
     train, val, test = (_subset(matrix, rows) for rows in (train_i, val_i, test_i))
@@ -839,6 +860,74 @@ def _run_seed(
     return metrics, names, selection, float(best_score)
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _run_trainer_seed(
+    config: ExperimentConfig,
+    seed: int,
+    labels: np.ndarray,
+    windows: WindowSet,
+    by_id: dict[str, Recording],
+    index_by_split: dict[str, list[int]],
+    class_names: Sequence[str],
+    run_id: str,
+    root: str | Path,
+    device: str,
+) -> tuple[dict[str, Any], float, dict[str, Any]]:
+    """Train on train windows, select on val, score val and test once (AD-11, AD-19).
+
+    The trainer sees only train and val windows; test windows reach it only through
+    `predict`, after fitting. The best-val checkpoint is written under the run directory.
+    """
+    assert config.trainer is not None
+    cls: Any = registry.get("trainer", config.trainer.name)
+    trainer = cls(cls.Params(**config.trainer.params))
+
+    def slices(rows: list[int]) -> list[np.ndarray]:
+        return [
+            by_id[windows[i].recording_id].csi[:, windows[i].start : windows[i].end, :]
+            for i in rows
+        ]
+
+    train_i, val_i, test_i = (index_by_split[part] for part in PARTS)
+    model = trainer.fit(slices(train_i), labels[train_i], slices(val_i), labels[val_i], seed)
+    score = getattr(model, "val_score", None)
+    if score is None:
+        raise ConfigError(f"trainer {config.trainer.name!r} does not expose val_score")
+    val_pred = _predictions("val", windows, val_i, labels[val_i], model.predict(slices(val_i)))
+    test_pred = _predictions("test", windows, test_i, labels[test_i], model.predict(slices(test_i)))
+    _write_predictions(rs.predictions_path(run_id, seed, root), [val_pred, test_pred], class_names)
+    checkpoint = rs.checkpoint_path(run_id, seed, root)
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    model.save(str(checkpoint))
+    record = {
+        **dict(getattr(model, "provenance", {}) or {}),
+        "checkpoint": str(checkpoint.relative_to(rs.run_dir(run_id, root))),
+        "checkpoint_sha256": _sha256_file(checkpoint),
+        "runner_device": device,
+    }
+    metrics = {"val": evaluate(val_pred, class_names), "test": evaluate(test_pred, class_names)}
+    return metrics, float(score), record
+
+
+def _previous_trainer_seeds(run_id: str, root: str | Path, seeds: Sequence[int]) -> dict:
+    """Trainer provenance of seeds kept from an earlier finished run (resume)."""
+    try:
+        provenance = json.loads(rs.provenance_path(run_id, root).read_text(encoding="utf-8"))
+        stored = provenance["trainer"]["seeds"]
+    except (OSError, ValueError, KeyError, TypeError, DataError):
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {seed: stored[str(seed)] for seed in seeds if str(seed) in stored}
+
+
 def _direction(config: ExperimentConfig, splitter: str) -> str | None:
     """`r1→r2` for a `room_holdout` run (read from its plan), else None."""
     if splitter != ROOM_HOLDOUT:
@@ -874,7 +963,7 @@ def _execute(
             splitter = read_plan_splitter(find_split(config.dataset, config.split))
         except DataError:
             splitter = rs.UNKNOWN  # the real error is raised and logged below, in the run dir
-        slug = rs.run_slug(config.model_dump(mode="json"), _direction(config, splitter))
+        slug = rs.run_slug(config_document(config), _direction(config, splitter))
         target = rs.new_run_dir(root, config.dataset, splitter, slug, run_id)
         if directory is None:
             directory = target
@@ -934,6 +1023,30 @@ def _execute(
                     f"with window_len {config.window_len}"
                 )
         log.info("windows=%d rooms=%s", len(windows), config.selection.rooms)
+        labels = np.array([by_id[w.recording_id].label for w in windows])
+        index_by_split = {
+            part: [i for i, w in enumerate(windows) if w.split == part] for part in PARTS
+        }
+        if config.trainer is not None:
+            _execute_trainer(
+                config,
+                run_id,
+                root,
+                previous,
+                todo,
+                labels,
+                windows,
+                by_id,
+                index_by_split,
+                class_names,
+                plan.split_hash,
+                fitted,
+                started,
+                started_at,
+                device,
+                log,
+            )
+            return
         cache_report: list[dict[str, Any]] = []
         input_stats: dict[str, dict[str, dict[str, float]]] = {}
         stage = time.monotonic()
@@ -955,10 +1068,6 @@ def _execute(
         )
         log.info("stage extract: %.2fs", time.monotonic() - stage)
 
-        labels = np.array([by_id[w.recording_id].label for w in windows])
-        index_by_split = {
-            part: [i for i, w in enumerate(windows) if w.split == part] for part in PARTS
-        }
         probe = _build_selector(config)
         if probe is not None:
             probe.validate(matrix.feature_names)
@@ -1045,6 +1154,90 @@ def _execute(
     finally:
         log.removeHandler(handler)
         handler.close()
+
+
+def _execute_trainer(
+    config: ExperimentConfig,
+    run_id: str,
+    root: str | Path,
+    previous: dict[int, dict],
+    todo: list[int],
+    labels: np.ndarray,
+    windows: WindowSet,
+    by_id: dict[str, Recording],
+    index_by_split: dict[str, list[int]],
+    class_names: Sequence[str],
+    split_hash: str,
+    fitted: Sequence[dict],
+    started: float,
+    started_at: str,
+    device: str,
+    log: logging.Logger,
+) -> None:
+    """The trainer branch of `_execute` (AD-19): same predictions, evaluator, intervals,
+    `metrics.json` and status as the head path; provenance adds the per-seed trainer record."""
+    assert config.trainer is not None
+    fresh: dict[int, dict[str, Any]] = {}
+    seed_names: dict[int, list[str]] = {seed: [] for seed in config.seeds}
+    seed_tuning: dict[int, float] = {
+        seed: rec[rs.TUNING_SCORE] for seed, rec in previous.items() if rs.TUNING_SCORE in rec
+    }
+    trainer_seeds = _previous_trainer_seeds(run_id, root, list(previous))
+    stage = time.monotonic()
+    for seed in todo:
+        _seed_everything(seed)
+        fresh[seed], seed_tuning[seed], trainer_seeds[seed] = _run_trainer_seed(
+            config, seed, labels, windows, by_id, index_by_split, class_names, run_id, root, device
+        )
+        record = trainer_seeds[seed]
+        log.info(
+            "trainer %s seed %d: %s epochs (best %s), %.2fs, val macro-F1 %.4f",
+            config.trainer.name,
+            seed,
+            record.get("epochs_run"),
+            record.get("best_epoch"),
+            record.get("total_seconds", float("nan")),
+            seed_tuning[seed],
+        )
+    log.info("stage train and evaluate: %.2fs", time.monotonic() - stage)
+    per_seed = {
+        seed: fresh[seed]
+        if seed in fresh
+        else {split: rs.metrics_from_dict(previous[seed][split]) for split in rs.SPLIT_NAMES}
+        for seed in config.seeds
+    }
+    document = rs.metrics_document(per_seed, seed_names, None, seed_tuning)
+    stage = time.monotonic()
+    document["intervals"] = {"test": run_intervals(run_id, config.seeds, class_names, root)}
+    log.info("stage test intervals: %.2fs", time.monotonic() - stage)
+    _write_json(rs.metrics_path(run_id, root), document)
+    _write_json(
+        rs.provenance_path(run_id, root),
+        collect_provenance(
+            config,
+            run_id,
+            split_hash,
+            time.monotonic() - started,
+            fitted,
+            device=device,
+            trainer_seeds=trainer_seeds,
+        ),
+    )
+    _write_status(
+        run_id,
+        root,
+        "done",
+        started_at=started_at,
+        finished_at=_now(),
+        seeds=list(config.seeds),
+    )
+    own, children = _peak_rss_mb()
+    log.info(
+        "done in %.2fs peak_rss_mb=%.0f max_child_peak_rss_mb=%.0f",
+        time.monotonic() - started,
+        own,
+        children,
+    )
 
 
 def run(

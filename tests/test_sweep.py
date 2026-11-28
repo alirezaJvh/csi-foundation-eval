@@ -410,8 +410,8 @@ def test_cross_room_sweep_expands(monkeypatch):
     paper = [c for c in configs if c.window_len == 56]
     assert len(paper) == 2
     for c in paper:
-        assert [e.name for e in c.extractors] == ["paper_beamforming"]
-        assert (c.head.name, c.stride, c.feature_selection) == ("random_forest", 1, None)
+        assert [e.name for e in c.extractors or []] == ["paper_beamforming"]
+        assert (c.head and c.head.name, c.stride, c.feature_selection) == ("random_forest", 1, None)
     assert {c.window_len for c in configs if c.window_len != 56} == {20, 30, 40, 50}
 
 
@@ -575,7 +575,7 @@ def test_padova_sharp_sweep_expands(monkeypatch):
     assert {c.window_len for c in groups["padova_s1", s1]} == {20, 30, 40, 50}
     for c in configs:
         ids = [s.params["ids"] for s in c.preprocessing if s.name == "antennas"]
-        names = [e.name for e in c.extractors]
+        names = [e.name for e in c.extractors or []]
         if ids == [[0, 1, 2, 3]]:
             assert c.dataset == "padova_sharp" and names == ["amplitude_stats"]
         else:
@@ -595,7 +595,7 @@ def test_lwm_sweep_expands(monkeypatch):
     }
     assert by_split == {"e31e1b7dd9b4": 2700, "1e8688472a1f": 900, "c4faaf799ad5": 900}
     # cheap heads first: every logreg run precedes every svm run
-    heads = [c.head.name for c in configs]
+    heads = [c.head and c.head.name for c in configs]
     assert heads[:900] == ["logreg"] * 900 and heads[-900:] == ["svm"] * 900
     assert {(c.pooler.name if c.pooler else None, c.window_len) for c in configs} == {
         *(("mean", w) for w in (1, 10, 30, 40, 50)),
@@ -608,7 +608,7 @@ def test_lwm_sweep_expands(monkeypatch):
         ("antennas", "per_packet_power", "phase_sanitize"),
         ("antennas", "global_rescale", "amplitude_only"),
     }
-    assert {c.extractors[0].params["embedding"] for c in configs} == {"cls", "channel_mean"}
+    assert {(c.extractors or [])[0].params["embedding"] for c in configs} == {"cls", "channel_mean"}
     assert all(c.feature_selection is None and c.role == "comparison" for c in configs)
 
 
@@ -715,3 +715,92 @@ def test_csi_bench_hp_parallel_parts_match_the_sweep(monkeypatch):
         ids += [compute_run_id(c) for _, c in expand_sweep(raw, path.stem)]
     assert len(ids) == len(set(ids)) == 576
     assert set(ids) == expected
+
+
+# --- LWM fine-tune, cross-room only (Story 8.1) ---------------------------------------------
+
+LWM_FT = {
+    "tor_vergata_lwm_ft": (("1e8688472a1f", ["r1", "r2"]), ("c4faaf799ad5", ["r1", "r2"])),
+    "padova_lwm_ft": (
+        ("725a12be6b83", ["bedroom", "living_room"]),
+        ("99d235eb2f0e", ["bedroom", "laboratory"]),
+    ),
+    "csi_bench_hp_lwm_ft": (("fac6f49a120e", ["E01", "E02", "E03", "E04", "E05", "E06", "E27"]),),
+}
+
+
+@pytest.mark.parametrize("name", sorted(LWM_FT))
+def test_lwm_ft_sweeps_are_room_holdout_only(monkeypatch, name):
+    monkeypatch.chdir(ROOT)
+    discover()
+    configs = _expand_file(name)
+    directions = LWM_FT[name]
+    assert len({compute_run_id(c) for c in configs}) == len(configs) == 2 * len(directions)
+    assert {(c.split, tuple(c.selection.rooms)) for c in configs} == {
+        (split, tuple(rooms)) for split, rooms in directions
+    }
+    for c in configs:
+        path = find_split(c.dataset, c.split)
+        assert read_plan_splitter(path) == "room_holdout"
+        params = read_plan_params(path)
+        check_split_rooms("room_holdout", params, c.selection.rooms, c.role)
+        assert c.window_len < params["gap_packets"]
+        assert c.trainer is not None and c.trainer.name == "lwm_ft"
+        assert (c.extractors, c.head, c.pooler, c.feature_selection) == (None, None, None, None)
+        assert [s.name for s in c.preprocessing] == [
+            "antennas",
+            "global_rescale",
+            "phase_sanitize",
+        ]
+        assert c.preprocessing[0].params == {"ids": [0, 1]}  # ant2
+        assert (c.role, c.seeds) == ("comparison", [0])
+    assert Counter(c.trainer.params["train_layers"] for c in configs if c.trainer) == {
+        "last_2": len(directions),
+        "all": len(directions),
+    }
+    windows = {(c.window_len, c.stride) for c in configs}
+    assert (
+        windows
+        == {
+            "tor_vergata_lwm_ft": {(10, 1)},
+            "padova_lwm_ft": {(10, 9)},
+            "csi_bench_hp_lwm_ft": {(122, 61)},
+        }[name]
+    )
+
+
+def test_csi_bench_hp_cross_env_sweep_expands(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    discover()
+    configs = _expand_file("csi_bench_hp_cross_env")
+    assert len({compute_run_id(c) for c in configs}) == len(configs) == 3 + 18
+    rooms = ["E01", "E02", "E03", "E04", "E05", "E06", "E27"]
+    assert _cells(configs) == {("csi_bench_hp", "fac6f49a120e", 122, 61, tuple(rooms))}
+    frozen = [c for c in configs if c.extractors and c.extractors[0].name == "lwm"]
+    assert sorted(c.head.name for c in frozen if c.head) == ["logreg", "mlp", "svm"]
+    for c in frozen:
+        assert c.pooler is not None and c.pooler.name == "mean_std"
+        assert c.extractors and c.extractors[0].params == {"embedding": "cls"}
+        assert [s.name for s in c.preprocessing] == ["antennas", "global_rescale", "phase_sanitize"]
+    classical = [c for c in configs if c not in frozen]
+    assert {
+        (
+            tuple(e.name for e in c.extractors or []),
+            c.feature_selection and c.feature_selection.name,
+            c.head and c.head.name,
+        )
+        for c in classical
+    } == {
+        (extractors, selector, head)
+        for extractors in (
+            ("amplitude_stats",),
+            ("paper_beamforming",),
+            ("amplitude_stats", "paper_beamforming"),
+        )
+        for selector in (None, "mrmr")
+        for head in ("svm", "knn", "random_forest")
+    }
+    assert all([s.name for s in c.preprocessing] == ["antennas"] for c in classical)
+    assert all(c.pooler is None and c.trainer is None for c in classical)
+    # the lwm_ft rows share this plan and window, so they sit in the same report column
+    assert _cells(_expand_file("csi_bench_hp_lwm_ft")) == _cells(configs)

@@ -40,6 +40,12 @@ def test_confusion_and_per_class():
     assert metrics.per_class["sitting"]["support"] == 2
     assert 0.0 <= metrics.accuracy <= 1.0
     assert 0.0 <= metrics.macro_f1 <= 1.0
+    # unbalanced: weighted F1 differs from macro-F1 and equals sklearn's
+    y_true, y_pred = [0, 0, 0, 0, 1, 2], [0, 0, 0, 1, 1, 0]
+    unbalanced = evaluate(_pred(y_true, y_pred), CLASSES)
+    expected = f1_score(y_true, y_pred, labels=[0, 1, 2, 3], average="weighted", zero_division=0)
+    assert unbalanced.weighted_f1 == expected
+    assert unbalanced.weighted_f1 != unbalanced.macro_f1
 
 
 # --- bootstrap_intervals -------------------------------------------------------------------
@@ -123,7 +129,7 @@ def test_bootstrap_matches_window_rescoring_with_the_same_draw(pred_seeds):
         if members.size:
             pick = members[rng.integers(0, members.size, size=(n_resamples, members.size))]
             draws = np.concatenate([draws, pick], axis=1)
-    accs, f1s = [], []
+    accs, f1s, weighted = [], [], []
     for b in range(n_resamples):
         rows = np.concatenate([np.flatnonzero(ids == recs[r]) for r in draws[b]])
         accs.append(np.mean([accuracy_score(y_true[rows], p[rows]) for p in preds]))
@@ -141,8 +147,23 @@ def test_bootstrap_matches_window_rescoring_with_the_same_draw(pred_seeds):
                 ]
             )
         )
+        weighted.append(
+            np.mean(
+                [
+                    f1_score(
+                        y_true[rows],
+                        p[rows],
+                        labels=list(range(n_classes)),
+                        average="weighted",
+                        zero_division=0,
+                    )
+                    for p in preds
+                ]
+            )
+        )
     assert result["accuracy"] == pytest.approx(list(np.percentile(accs, [2.5, 97.5])))
     assert result["macro_f1"] == pytest.approx(list(np.percentile(f1s, [2.5, 97.5])))
+    assert result["weighted_f1"] == pytest.approx(list(np.percentile(weighted, [2.5, 97.5])))
 
 
 def test_bootstrap_is_deterministic():

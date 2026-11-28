@@ -71,7 +71,8 @@ flowchart TB
 - **Binds:** all
 - **Prevents:** per-model scripts, and stages that call each other directly
 - **Rule:**
-  - The pipeline has exactly these ports: `DatasetSource`, `Splitter`, `PreprocessStep`, `Windower`, `FeatureExtractor`, `Pooler`, `FeatureSelector`, `Head`, `Evaluator`, `FeatureCache`, `ResultsStore`.
+  - The pipeline has exactly these ports: `DatasetSource`, `Splitter`, `PreprocessStep`, `Windower`, `FeatureExtractor`, `Pooler`, `FeatureSelector`, `Head`, `Trainer`, `Evaluator`, `FeatureCache`, `ResultsStore`.
+  - A run takes one of two model paths after the Windower: `FeatureExtractor` (+ `Pooler`, `FeatureSelector`) + `Head`, or a `Trainer` (AD-19). A config sets exactly one. (Amended by Story 8.1.)
   - A new capability is a new adapter behind an existing port.
   - Adding a port is a spine amendment.
 
@@ -238,7 +239,7 @@ flowchart TB
   - Device is `cpu` by default; `--device` or `CSI_BENCH_DEVICE` selects `mps` or `cuda`. It is `affects_result=False`: it never changes `run_id`.
   - Reproducibility: the same config on the same device reproduces the same metrics. Across devices only `run_id` is guaranteed equal; metrics may differ by floating-point noise, and provenance shows which device produced them.
   - Per-packet embedding caches include the device in their key, so CPU and GPU embeddings are never mixed in one run.
-  - Only torch extractors use the device. Sklearn heads, poolers and classical extractors always run on CPU. (Amended by sprint-change-proposal-2026-11-10.)
+  - Only torch extractors and trainers use the device. Sklearn heads, poolers and classical extractors always run on CPU. (Amended by sprint-change-proposal-2026-11-10 and Story 8.1.)
   - Vendored code must not touch global RNGs. LWM's `make_sample` is never called.
 
 ### AD-13 — Results store, provenance and report
@@ -337,7 +338,7 @@ flowchart TB
   - It never sees test before scoring, and it stops early on validation only.
   - Its config states which weights train (`train_layers`). Its checkpoint hash, epochs run and timing go into provenance.
   - The device comes from the runner (AD-12). Seeds are set by the runner. Results across devices may differ by floating-point noise.
-  - Third-party model code stays in the adapter's `_vendor/` (AD-15). `lwm_ft` reuses the `lwm` vendor code.
+  - Third-party model code stays in the adapter's `_vendor/` (AD-15). `lwm_ft` keeps a byte-identical copy of the `lwm` vendor code (same `VENDOR_HASH`), because adapters never import each other (AD-2).
 
 ## Consistency Conventions
 

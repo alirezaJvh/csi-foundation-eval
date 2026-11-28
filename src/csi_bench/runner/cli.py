@@ -25,7 +25,8 @@ _CUDA_SETUP = (
     "UV_NO_SYNC=1) on Linux, as a plain `uv run` reinstalls the cpu wheels"
 )
 _DEVICE_HELP = (
-    "torch device for LWM embedding: cpu, mps or cuda (default: $CSI_BENCH_DEVICE or cpu); "
+    "torch device for model embedding and training: cpu, mps or cuda "
+    "(default: $CSI_BENCH_DEVICE or cpu); "
     f"{_CUDA_SETUP}. Not part of run_id: the same device reproduces metrics, other devices "
     "may differ slightly. A run already finished on another device is kept, with a warning"
 )

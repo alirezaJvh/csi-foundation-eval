@@ -30,12 +30,22 @@ def _read_json(path: Path) -> dict:
 
 
 def _method(config: dict) -> str:
-    extractors = "+".join(sorted(e["name"] for e in config["extractors"]))
-    selector = (config.get("feature_selection") or {}).get("name", "none")
-    return f"{extractors} | {selector} | {config['head']['name']}"
+    """`<extractors> | <selector> | <head>`; a trainer run is `lwm_ft[last_2] | none | mlp`."""
+    return " | ".join(rs.method_parts(config))
 
 
 def _variant(config: dict) -> str:
+    trainer = config.get("trainer")
+    if trainer:
+        parts = {
+            "window_len": config["window_len"],
+            "stride": config["stride"],
+            "preprocessing": [s["name"] for s in config.get("preprocessing", [])],
+            "trainer": trainer.get("params") or None,
+        }
+        return json.dumps(
+            {k: v for k, v in parts.items() if v not in (None, {}, [])}, sort_keys=True
+        )
     parts = {
         "window_len": config["window_len"],
         "stride": config["stride"],
@@ -105,6 +115,18 @@ def _read_scores(row: dict[str, Any], metrics_file: Path, provenance_file: Path)
         row.update(scores)
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    for split in rs.SPLIT_NAMES:  # absent before weighted F1 existed: NaN
+        try:
+            mean, std = metrics["mean_std"][split]["weighted_f1"]
+            row[f"{split}_weighted_f1_mean"] = _float_or_nan(mean)
+            row[f"{split}_weighted_f1_std"] = _float_or_nan(std)
+        except (ValueError, KeyError, TypeError):
+            row[f"{split}_weighted_f1_mean"] = row[f"{split}_weighted_f1_std"] = float("nan")
+    try:
+        lo, hi = metrics["intervals"]["test"]["weighted_f1"]
+        row["test_weighted_f1_lo"], row["test_weighted_f1_hi"] = float(lo), float(hi)
+    except (ValueError, KeyError, TypeError):
+        row["test_weighted_f1_lo"] = row["test_weighted_f1_hi"] = float("nan")
     try:
         mean, std = metrics["mean_std"][rs.TUNING_VAL]["macro_f1"]
         row[f"{rs.TUNING_SCORE}_mean"] = float(mean)
@@ -122,6 +144,10 @@ def _read_scores(row: dict[str, Any], metrics_file: Path, provenance_file: Path)
         row.update(bounds, single_recording_classes=single)
     except (ValueError, KeyError, TypeError, IndexError):
         pass
+
+
+def _float_or_nan(value: Any) -> float:
+    return float("nan") if value is None else float(value)
 
 
 def _index_row(path: Path, root: Path, split_root: str | Path = "splits") -> dict[str, Any] | None:

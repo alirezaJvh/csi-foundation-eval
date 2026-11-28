@@ -144,5 +144,6 @@ source_modules = [
     "csi_bench.adapters.preprocess",
     "csi_bench.adapters.extractors",
     "csi_bench.adapters.heads",
+    "csi_bench.adapters.trainers",
 ]
 forbidden_modules = ["csi_bench.adapters.storage"]

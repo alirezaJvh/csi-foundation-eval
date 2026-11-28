@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from csi_bench.config.presets import PREPROCESS_PRESETS
 from csi_bench.core import registry
@@ -107,10 +114,12 @@ class ExperimentConfig(BaseModel):
     preprocessing: list[AdapterSpec] = Field(default_factory=list)
     window_len: int = Field(ge=1)
     stride: int = Field(default=1, ge=1)
-    extractors: list[AdapterSpec] = Field(min_length=1)
+    extractors: list[AdapterSpec] | None = Field(default=None, min_length=1)
     pooler: AdapterSpec | None = None
     feature_selection: AdapterSpec | None = None
-    head: AdapterSpec
+    head: AdapterSpec | None = None
+    # AD-19: a trainer replaces extractors, pooler, feature_selection and head
+    trainer: AdapterSpec | None = None
     seeds: list[int] = Field(default_factory=lambda: [0], min_length=1)
     role: Literal["comparison", "reference"]
 
@@ -131,11 +140,28 @@ class ExperimentConfig(BaseModel):
 
     @field_validator("extractors")
     @classmethod
-    def _unique_extractors(cls, specs: list[AdapterSpec]) -> list[AdapterSpec]:
-        names = [s.name for s in specs]
+    def _unique_extractors(cls, specs: list[AdapterSpec] | None) -> list[AdapterSpec] | None:
+        names = [s.name for s in specs or []]
         if len(set(names)) != len(names):
             raise ValueError("extractor names must be unique")
         return specs
+
+    @model_validator(mode="after")
+    def _one_path(self) -> "ExperimentConfig":
+        """Exactly one of `trainer` or `extractors` + `head` (one pipeline, AD-19)."""
+        if self.trainer is not None:
+            clash = [
+                name
+                for name in ("extractors", "head", "pooler", "feature_selection")
+                if getattr(self, name) is not None
+            ]
+            if clash:
+                raise ValueError(f"trainer: cannot be combined with {', '.join(clash)}")
+            return self
+        missing = [name for name in ("extractors", "head") if getattr(self, name) is None]
+        if missing:
+            raise ValueError(f"{' and '.join(missing)}: required unless a trainer is set")
+        return self
 
     @field_validator("seeds")
     @classmethod
@@ -193,8 +219,16 @@ def validate_registry(config: ExperimentConfig) -> None:
             raise ConfigError(
                 f"preprocessing.{i}.params.fit_scope: whole_recording requires role: reference"
             )
+    if config.trainer is not None:
+        cls = _check_adapter("trainer", config.trainer, "trainer")
+        if config.window_len < cls.min_window_len:
+            raise ConfigError(
+                f"trainer.name: window_len {config.window_len} "
+                f"< min_window_len {cls.min_window_len} for {config.trainer.name}"
+            )
+        return
     per_packet = []
-    for i, spec in enumerate(config.extractors):
+    for i, spec in enumerate(_extractors(config)):
         cls = _check_adapter("extractor", spec, f"extractors.{i}")
         per_packet.append(getattr(cls, "granularity", None) == "per_packet")
         if config.window_len < cls.min_window_len:
@@ -205,7 +239,19 @@ def validate_registry(config: ExperimentConfig) -> None:
     _check_pooling(config, per_packet)
     if config.feature_selection is not None:
         _check_adapter("selector", config.feature_selection, "feature_selection")
-    _check_adapter("head", config.head, "head")
+    _check_adapter("head", _head(config), "head")
+
+
+def _extractors(config: ExperimentConfig) -> list[AdapterSpec]:
+    if config.extractors is None:
+        raise ConfigError("extractors: not set (this config uses a trainer)")
+    return config.extractors
+
+
+def _head(config: ExperimentConfig) -> AdapterSpec:
+    if config.head is None:
+        raise ConfigError("head: not set (this config uses a trainer)")
+    return config.head
 
 
 def _check_pooling(config: ExperimentConfig, per_packet: Sequence[bool]) -> None:
@@ -219,7 +265,7 @@ def _check_pooling(config: ExperimentConfig, per_packet: Sequence[bool]) -> None
             names = ", ".join(registry.names("pooler")) or "none"
             raise ConfigError(
                 f"pooler: required for per_packet extractors "
-                f"{[s.name for s in config.extractors]}; registered: {names}"
+                f"{[s.name for s in _extractors(config)]}; registered: {names}"
             )
         cls = _check_adapter("pooler", config.pooler, "pooler")
         if config.window_len < cls.min_window_len:
@@ -277,8 +323,26 @@ def resolved_body(config: ExperimentConfig, split_root: str | Path = "splits") -
             }
         )
     body["preprocessing"] = steps
+    # absent for extractor + head runs, so their ids predate the trainer field unchanged
+    body.pop("trainer", None)
+    if config.trainer is not None:
+        for name in ("extractors", "head", "pooler", "feature_selection"):
+            body.pop(name, None)
+        spec = config.trainer
+        cls = _check_adapter("trainer", spec, "trainer")
+        entry = {
+            "name": spec.name,
+            "version": cls.VERSION,
+            "params": registry.affecting_params(cls.Params(**spec.params)),
+        }
+        if hasattr(cls, "VENDOR_HASH"):
+            entry["vendor_hash"] = cls.VENDOR_HASH
+        if hasattr(cls, "WEIGHTS_REVISION"):
+            entry["weights_revision"] = cls.WEIGHTS_REVISION
+        body["trainer"] = entry
+        return body
     extractors = []
-    for i, spec in enumerate(config.extractors):
+    for i, spec in enumerate(_extractors(config)):
         cls = _check_adapter("extractor", spec, f"extractors.{i}")
         entry = {
             "name": spec.name,
@@ -310,11 +374,12 @@ def resolved_body(config: ExperimentConfig, split_root: str | Path = "splits") -
             "version": cls.VERSION,
             "params": registry.affecting_params(cls.Params(**spec.params)),
         }
-    cls = _check_adapter("head", config.head, "head")
+    head = _head(config)
+    cls = _check_adapter("head", head, "head")
     body["head"] = {
-        "name": config.head.name,
+        "name": head.name,
         "version": cls.VERSION,
-        "params": registry.affecting_params(cls.Params(**config.head.params)),
+        "params": registry.affecting_params(cls.Params(**head.params)),
     }
     return body
 
@@ -466,12 +531,24 @@ def compute_run_id(config: ExperimentConfig, split_root: str | Path = "splits") 
     return short_hash(resolved_body(config, split_root))
 
 
+def config_document(config: ExperimentConfig) -> dict[str, Any]:
+    """The config as saved: the unused path's fields (trainer, or extractors and head) are
+    left out, so extractor + head configs keep the layout they had before trainers."""
+    document = config.model_dump(mode="json")
+    if config.trainer is None:
+        document.pop("trainer", None)
+    else:
+        for name in ("extractors", "head", "pooler", "feature_selection"):
+            document.pop(name, None)
+    return document
+
+
 def save_config(config: ExperimentConfig, path: str | Path) -> Path:
     """Write the resolved config as YAML so a rerun reproduces the same `run_id`."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        yaml.safe_dump(config.model_dump(mode="json"), sort_keys=True),
+        yaml.safe_dump(config_document(config), sort_keys=True),
         encoding="utf-8",
     )
     return path

@@ -1,5 +1,6 @@
 """Immutable data contracts exchanged between stages (AD-4)."""
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -106,3 +107,5 @@ class Metrics:
     per_class: dict[str, dict[str, float]]
     confusion_matrix: tuple[tuple[int, ...], ...]
     class_names: tuple[str, ...]
+    # sklearn `average="weighted"` F1; NaN for runs stored before it existed
+    weighted_f1: float = math.nan

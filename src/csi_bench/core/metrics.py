@@ -15,7 +15,7 @@ from csi_bench.core.errors import DataError
 
 
 def evaluate(predictions: Predictions, class_names: Sequence[str]) -> Metrics:
-    """Accuracy, macro-F1, per-class precision/recall/F1 and the confusion matrix."""
+    """Accuracy, macro- and weighted F1, per-class precision/recall/F1 and the confusion matrix."""
     labels = list(range(len(class_names)))
     y_true, y_pred = predictions.y_true, predictions.y_pred
     precision, recall, f1, support = precision_recall_fscore_support(
@@ -38,6 +38,9 @@ def evaluate(predictions: Predictions, class_names: Sequence[str]) -> Metrics:
         per_class=per_class,
         confusion_matrix=tuple(tuple(int(v) for v in row) for row in matrix),
         class_names=tuple(class_names),
+        weighted_f1=float(
+            f1_score(y_true, y_pred, labels=labels, average="weighted", zero_division=0)
+        ),
     )
 
 
@@ -75,7 +78,7 @@ def bootstrap_intervals(
     level: float = 0.95,
     class_names: Sequence[str] | None = None,
 ) -> dict:
-    """Percentile intervals of the seed-mean test accuracy and macro-F1 over recordings.
+    """Percentile intervals of the seed-mean test accuracy, macro- and weighted F1 over recordings.
 
     `predictions` holds one `(recording_id, y_true, y_pred)` triple per seed, all over the same
     recordings. Each resample draws, per class, as many recordings as that class has, with
@@ -120,6 +123,8 @@ def bootstrap_intervals(
     denom = matrices.sum(axis=3) + matrices.sum(axis=2)  # true + predicted per class
     f1 = np.divide(2 * tp, denom, out=np.zeros_like(tp), where=denom > 0)
     macro_f1 = f1.mean(axis=2)
+    support = matrices.sum(axis=3)  # true count per class, the sklearn `weighted` weights
+    weighted_f1 = (f1 * support).sum(axis=2) / total
 
     tail = 100 * (1 - level) / 2
     bounds = [tail, 100 - tail]
@@ -131,6 +136,7 @@ def bootstrap_intervals(
     return {
         "accuracy": interval(accuracy),
         "macro_f1": interval(macro_f1),
+        "weighted_f1": interval(weighted_f1),
         "n_resamples": int(n_resamples),
         "seed": int(seed),
         "level": float(level),

@@ -489,7 +489,10 @@ INTERVALS = {
 
 def test_cell_shows_intervals_and_index_has_bounds(runs, capsys):
     path = rs.metrics_path("bbb", runs)
-    path.write_text(json.dumps({**json.loads(path.read_text()), "intervals": {"test": INTERVALS}}))
+    document = json.loads(path.read_text())
+    document["mean_std"]["test"]["weighted_f1"] = [0.6311, 0.0123]
+    weighted = {**INTERVALS, "weighted_f1": [0.6105, 0.6402]}
+    path.write_text(json.dumps({**document, "intervals": {"test": weighted}}))
     code, out, err = _report(runs, capsys, "--all-variants")
     assert code == 0
     assert "F1 60.00 [58.71, 61.29] acc 61.00 [60.12, 62.34]" in out
@@ -500,6 +503,11 @@ def test_cell_shows_intervals_and_index_has_bounds(runs, capsys):
     index = pd.read_parquet(rs.index_path(runs)).set_index("run_id")
     assert index.loc["bbb", "test_macro_f1_lo"] == 0.5871
     assert index.loc["bbb", "test_accuracy_hi"] == 0.6234
+    assert index.loc["bbb", "test_weighted_f1_mean"] == 0.6311
+    assert index.loc["bbb", "test_weighted_f1_std"] == 0.0123
+    assert index.loc["bbb", "test_weighted_f1_lo"] == 0.6105
+    assert index.loc["bbb", "test_weighted_f1_hi"] == 0.6402
+    assert pd.isna(index.loc["aaa", "test_weighted_f1_mean"])  # stored before weighted F1
     assert index.loc["bbb", "single_recording_classes"] == ""
     assert pd.isna(index.loc["aaa", "test_macro_f1_lo"])
     assert pd.isna(index.loc["aaa", "single_recording_classes"])

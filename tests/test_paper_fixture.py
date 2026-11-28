@@ -153,7 +153,12 @@ def test_reproduction_sweep_expands_to_six_valid_configs(monkeypatch):
     assert all(scopes(c) == {"whole_recording"} for c in reference)
     assert all(scopes(c) == {"train"} for c in comparison)
     for c in configs:
-        assert (c.window_len, c.stride, c.head.name, c.seeds) == (56, 1, "random_forest", [0])
+        assert (c.window_len, c.stride, c.head and c.head.name, c.seeds) == (
+            56,
+            1,
+            "random_forest",
+            [0],
+        )
         mixed = c.selection.rooms == ["r1", "r2"]
         assert (c.feature_selection is not None) == mixed
         if mixed:

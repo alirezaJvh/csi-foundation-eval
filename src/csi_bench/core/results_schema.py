@@ -1,6 +1,7 @@
 """Column names, paths and schemas of everything the benchmark writes (AD-13)."""
 
 import glob
+import math
 import re
 from pathlib import Path
 
@@ -61,18 +62,43 @@ _SLUG_UNSAFE = re.compile(r"[^a-z0-9_+-]")
 DIRECTION = "→"
 
 
+# A trainer (AD-19) trains its own fixed head; this names it in the method label and slug.
+TRAINER_HEAD = "mlp"
+
+
+def trainer_layers(config: dict) -> str | None:
+    """`train_layers` of a trainer config (`last_2`, `all`), or None for extractor + head."""
+    trainer = config.get("trainer")
+    if not trainer:
+        return None
+    return str((trainer.get("params") or {}).get("train_layers", "default"))
+
+
+def method_parts(config: dict) -> tuple[str, str, str]:
+    """`(model, selector, head)` of a stored config: `lwm_ft[last_2]`, `none`, `mlp` for a
+    trainer run, else the sorted extractor names, the selector name and the head name."""
+    trainer = config.get("trainer")
+    if trainer:
+        return f"{trainer['name']}[{trainer_layers(config)}]", "none", TRAINER_HEAD
+    extractors = "+".join(sorted(e["name"] for e in config["extractors"]))
+    selector = (config.get("feature_selection") or {}).get("name", "none")
+    return extractors, selector, config["head"]["name"]
+
+
 def run_slug(config: dict, rooms: str | None = None) -> str:
     """`<extractors>-<selector>-<head>-<rooms>-w<window_len>`, sanitised to `[a-z0-9_+-]`.
 
+    A trainer run's model part is `<trainer>_<train_layers>`, e.g. `lwm_ft_last_2-none-mlp-…`.
     `rooms` overrides the room part (a `room_holdout` direction like `r1→r2`, written
     `r1_to_r2`). Only for reading the store by eye: `run_id` stays the sole identity.
     """
-    extractors = "+".join(sorted(e["name"] for e in config["extractors"]))
-    selector = (config.get("feature_selection") or {}).get("name", "none")
+    model, selector, head = method_parts(config)
+    if config.get("trainer"):
+        model = f"{config['trainer']['name']}_{trainer_layers(config)}"
     if rooms is None:
         rooms = room_setting(config["selection"]["rooms"])
     rooms = rooms.replace(DIRECTION, "_to_")
-    raw = f"{extractors}-{selector}-{config['head']['name']}-{rooms}-w{config['window_len']}"
+    raw = f"{model}-{selector}-{head}-{rooms}-w{config['window_len']}"
     return _SLUG_UNSAFE.sub("_", raw.lower())
 
 
@@ -162,6 +188,11 @@ def predictions_path(run_id: str, seed: int, root: str | Path = "runs") -> Path:
     return run_dir(run_id, root) / "seeds" / str(seed) / "predictions.parquet"
 
 
+def checkpoint_path(run_id: str, seed: int, root: str | Path = "runs") -> Path:
+    """A trainer run's best-val weights for one seed (under `runs/`, git-ignored)."""
+    return run_dir(run_id, root) / "seeds" / str(seed) / "checkpoint.pt"
+
+
 def metrics_as_dict(metrics: Metrics) -> dict:
     return {
         "split": metrics.split,
@@ -170,11 +201,14 @@ def metrics_as_dict(metrics: Metrics) -> dict:
         "per_class": metrics.per_class,
         "confusion_matrix": [list(row) for row in metrics.confusion_matrix],
         "class_names": list(metrics.class_names),
+        # null, not NaN, for a seed stored before the field existed (JSON has no NaN)
+        "weighted_f1": None if math.isnan(metrics.weighted_f1) else metrics.weighted_f1,
     }
 
 
 def metrics_from_dict(record: dict) -> Metrics:
-    """Inverse of `metrics_as_dict`."""
+    """Inverse of `metrics_as_dict`; a record without `weighted_f1` (older runs) gets NaN."""
+    weighted = record.get("weighted_f1")
     return Metrics(
         split=record["split"],
         accuracy=record["accuracy"],
@@ -182,12 +216,16 @@ def metrics_from_dict(record: dict) -> Metrics:
         per_class=record["per_class"],
         confusion_matrix=tuple(tuple(row) for row in record["confusion_matrix"]),
         class_names=tuple(record["class_names"]),
+        weighted_f1=math.nan if weighted is None else float(weighted),
     )
 
 
-def _mean_std(values: list[float]) -> list[float]:
+def _mean_std(values: list[float]) -> list[float | None]:
+    """`[mean, std]` (population); `[null, null]` when any value is NaN (an older seed)."""
     if not values:
         return [0.0, 0.0]
+    if any(math.isnan(v) for v in values):
+        return [None, None]
     mean = sum(values) / len(values)
     variance = sum((v - mean) ** 2 for v in values) / len(values)
     return [mean, variance**0.5]
@@ -202,8 +240,9 @@ def metrics_document(
     """Per-seed metrics plus mean ± std per split, in the `metrics.json` schema.
 
     The `val` metrics come from the model refitted on train ∪ val, so they are in-sample
-    diagnostics and never select anything. `tuning_val` maps a seed to the tuning-stage val
-    macro-F1 of its chosen candidate (fitted on train only), stored as
+    diagnostics and never select anything. For trainer runs (AD-19) they come instead from the
+    val-selected (early-stopped) model, never refit on val. `tuning_val` maps a seed to the
+    tuning-stage val macro-F1 of its chosen candidate (fitted on train only), stored as
     `seeds.<seed>.tuning_val_macro_f1`. `mean_std.tuning_val.macro_f1` holds its `[mean, std]`
     and is written only when every seed has a score.
 
@@ -229,6 +268,7 @@ def metrics_document(
         aggregate[split] = {
             "accuracy": _mean_std([m.accuracy for m in present]),
             "macro_f1": _mean_std([m.macro_f1 for m in present]),
+            "weighted_f1": _mean_std([m.weighted_f1 for m in present]),
         }
     if per_seed and all(seed in scores for seed in per_seed):
         aggregate[TUNING_VAL] = {"macro_f1": _mean_std([scores[seed] for seed in per_seed])}
@@ -248,6 +288,17 @@ INTERVAL_FIELDS = (
     ("test_accuracy_lo", pa.float64()),
     ("test_accuracy_hi", pa.float64()),
     ("single_recording_classes", pa.string()),
+)
+
+# Weighted F1 (sklearn `average="weighted"`, Story 8.1), appended after the interval fields;
+# NaN for runs stored before it existed.
+WEIGHTED_FIELDS = (
+    ("val_weighted_f1_mean", pa.float64()),
+    ("val_weighted_f1_std", pa.float64()),
+    ("test_weighted_f1_mean", pa.float64()),
+    ("test_weighted_f1_std", pa.float64()),
+    ("test_weighted_f1_lo", pa.float64()),
+    ("test_weighted_f1_hi", pa.float64()),
 )
 
 INDEX_TABLE_SCHEMA = pa.schema(
@@ -276,6 +327,7 @@ INDEX_TABLE_SCHEMA = pa.schema(
         ("test_accuracy_mean", pa.float64()),
         ("test_accuracy_std", pa.float64()),
         *INTERVAL_FIELDS,
+        *WEIGHTED_FIELDS,
     ]
 )
 

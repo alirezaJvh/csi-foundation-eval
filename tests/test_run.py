@@ -426,7 +426,7 @@ def test_metrics_hold_the_tuning_score_of_the_fitted_head(tmp_path, monkeypatch,
     mean, std = metrics["mean_std"][rs.TUNING_VAL]["macro_f1"]
     assert mean == pytest.approx(np.mean(list(scored.values())))
     assert std == pytest.approx(np.std(list(scored.values())))
-    assert set(metrics["mean_std"]["val"]) == {"accuracy", "macro_f1"}
+    assert set(metrics["mean_std"]["val"]) == {"accuracy", "macro_f1", "weighted_f1"}
 
 
 def test_resume_carries_the_tuning_score(tmp_path, monkeypatch, capsys):
@@ -1135,7 +1135,7 @@ def test_block_context_hits_and_misses_are_logged(tmp_path, monkeypatch, caplog)
         )
     }
     helper = run_module._block_context_getter(
-        config, config.extractors[0], [], PaperBeamforming(), by_id, bounds, cache, log
+        config, (config.extractors or [])[0], [], PaperBeamforming(), by_id, bounds, cache, log
     )
     ctx = helper("r1_empty", "train")
     assert ctx is not None
@@ -1424,7 +1424,7 @@ def test_context_cache_key_ignores_window_stride_rooms_but_not_fitted_state():
     b = ExperimentConfig.model_validate(
         {**base, "window_len": 20, "stride": 5, "selection": {"rooms": ["r1", "r2"]}}
     )
-    spec = a.extractors[0]
+    spec = (a.extractors or [])[0]
     args = ("r1_empty", "sha", (0, 100))
     assert context_cache_key(a, spec, [{"ids": [0, 1]}], *args) == context_cache_key(
         b, spec, [{"ids": [0, 1]}], *args
@@ -1601,7 +1601,7 @@ def test_pooled_rows_match_their_windows(tmp_path, fake_packets):
     config = config_from_dict({**CONFIG, **PACKET_CONFIG})
     matrix = run_module._pool_packets(
         config,
-        config.extractors[0],
+        (config.extractors or [])[0],
         windows,
         by_id,
         [],
@@ -2030,3 +2030,220 @@ def test_saved_config_reruns_in_a_fresh_store(tmp_path, monkeypatch, capsys):
     assert run(saved, second_root, tmp_path / "cache_b") == 0
     assert _run_id(capsys) == first
     assert _close(_metrics(first, first_root), _metrics(first, second_root))
+
+
+# --- trainers (Story 8.1, AD-19) -----------------------------------------------------------
+
+
+def _holdout_project(tmp_path: Path) -> str:
+    """The tiny tor_vergata project plus a room_holdout plan r1→r2; returns its hash."""
+    from csi_bench.adapters.datasets.tor_vergata import TorVergata
+    from csi_bench.adapters.splitters.room_holdout import RoomHoldout
+
+    _make_project(tmp_path)
+    (tmp_path / ".cache").mkdir()
+    (tmp_path / ".cache/weights").symlink_to(ROOT / ".cache/weights")  # reuse the weights
+    data = tmp_path / "data/csi_proc_python/saved_csi"
+    recs = TorVergata(TorVergata.Params(root=str(data))).load()
+    plan = RoomHoldout(RoomHoldout.Params(train_rooms=["r1"], test_rooms=["r2"])).split(
+        recs, "tor_vergata"
+    )
+    write_split_plan(plan, tmp_path / "splits")
+    return plan.split_hash
+
+
+TRAINER_CONFIG = {
+    "selection": {"rooms": ["r1", "r2"]},
+    "preprocessing": ["ant2", "lwm_rescale_phase"],
+    "window_len": 4,
+    "stride": 40,
+    "trainer": {
+        "name": "lwm_ft",
+        "params": {"train_layers": "last_2", "max_epochs": 1, "batch_size": 16},
+    },
+}
+
+
+def _trainer_config_file(tmp_path: Path, split: str, **changes) -> str:
+    body = {k: v for k, v in CONFIG.items() if k not in ("extractors", "head")}
+    path = tmp_path / "trainer.yaml"
+    path.write_text(
+        yaml.safe_dump({**body, **TRAINER_CONFIG, "split": split, **changes}), encoding="utf-8"
+    )
+    return str(path)
+
+
+@pytest.mark.skipif(not (ROOT / ".cache/weights").is_dir(), reason="LWM weights not downloaded")
+def test_lwm_ft_smoke_run_writes_metrics_checkpoint_and_report_row(tmp_path, monkeypatch, capsys):
+    import hashlib
+
+    split = _holdout_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "runs"
+    assert run(_trainer_config_file(tmp_path, split), root, tmp_path / "cache") == 0
+    run_id = _run_id(capsys)
+    directory = rs.run_dir(run_id, root)
+    assert directory.parent == root / "tor_vergata" / "room_holdout"
+    assert directory.name == f"lwm_ft_last_2-none-mlp-r1_to_r2-w4--{run_id}"
+    assert _status(directory)["status"] == "done"
+
+    seed = _metrics(run_id, root)["0"]
+    assert 0.0 <= seed[rs.TUNING_SCORE] <= 1.0
+    assert seed["feature_names"] == []
+    for split_name in ("val", "test"):
+        assert 0.0 <= seed[split_name]["weighted_f1"] <= 1.0
+    document = json.loads(rs.metrics_path(run_id, root).read_text())
+    assert len(document["intervals"]["test"]["weighted_f1"]) == 2
+    predictions = pq.read_table(rs.predictions_path(run_id, 0, root)).to_pylist()
+    assert {row["split"] for row in predictions} == {"val", "test"}
+    assert {
+        row["recording_id"].split("/")[1][:2] for row in predictions if row["split"] == "test"
+    } == {"r2"}
+
+    provenance = _provenance(run_id, root)
+    trainer = provenance["trainer"]
+    assert trainer["name"] == "lwm_ft" and trainer["vendor_hash"] and trainer["weights_revision"]
+    record = trainer["seeds"]["0"]
+    checkpoint = rs.checkpoint_path(run_id, 0, root)
+    assert checkpoint.is_file()
+    assert record["checkpoint_sha256"] == hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    assert record["epochs_run"] == 1 and len(record["epoch_seconds"]) == 1
+    assert record["total_seconds"] > 0
+    assert record["device"] == "cpu" and record["runner_device"] == "cpu"
+    assert provenance["extractors"] == []
+
+    saved = yaml.safe_load(rs.config_path(run_id, root).read_text())
+    assert "extractors" not in saved and "head" not in saved
+    assert run(rs.config_path(run_id, root), root / "again", tmp_path / "cache") == 0
+    assert _run_id(capsys) == run_id  # the saved config reproduces the run id
+
+    # resume: a new seed trains only that seed and keeps seed 0's trainer record
+    assert run(_trainer_config_file(tmp_path, split, seeds=[0, 1]), root, tmp_path / "cache") == 0
+    assert _run_id(capsys) == run_id
+    resumed = _provenance(run_id, root)["trainer"]["seeds"]
+    assert set(resumed) == {"0", "1"}
+    assert resumed["0"]["checkpoint_sha256"] == record["checkpoint_sha256"]
+    assert rs.checkpoint_path(run_id, 1, root).is_file()
+    document = json.loads(rs.metrics_path(run_id, root).read_text())
+    seeds = document["seeds"]
+    mean, _ = document["mean_std"][rs.TUNING_VAL]["macro_f1"]
+    assert mean == pytest.approx((seeds["0"][rs.TUNING_SCORE] + seeds["1"][rs.TUNING_SCORE]) / 2)
+
+    # a frozen LWM run on the same plan lands in the same report column
+    frozen = {
+        **{k: v for k, v in TRAINER_CONFIG.items() if k != "trainer"},
+        "extractors": [{"name": "lwm", "params": {"embedding": "cls"}}],
+        "pooler": "mean_std",
+        "head": {"name": "logreg"},
+        "split": split,
+    }
+    assert run(_config_file(tmp_path, **frozen), root, tmp_path / "cache") == 0
+    capsys.readouterr()
+    assert main(["report", "--runs", str(root), "--include-dirty", "--all-variants"]) == 0
+    out = capsys.readouterr().out
+    section = out.split("tor_vergata / room_holdout", 1)[1]
+    header = next(line for line in section.splitlines() if line.startswith("method"))
+    assert header.split() == ["method", "r1→r2"]
+    rows = {line.split("  ")[0] for line in section.splitlines()}
+    assert {"lwm_ft[last_2] | none | mlp", "lwm | none | logreg"} <= rows
+
+
+def test_trainer_and_extractors_together_fail_before_loading(tmp_path, monkeypatch, capsys):
+    _make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    path = _config_file(tmp_path, trainer={"name": "lwm_ft", "params": {"train_layers": "all"}})
+    assert main(["run", path]) == 2
+    assert "trainer: cannot be combined with extractors, head" in capsys.readouterr().err
+    assert _run_dirs(tmp_path) == []
+
+
+def test_old_metrics_without_weighted_f1_still_report(tmp_path, monkeypatch, capsys):
+    _make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "runs"
+    assert run(_config_file(tmp_path), root, tmp_path / "cache") == 0
+    run_id = _run_id(capsys)
+    path = rs.metrics_path(run_id, root)
+    document = json.loads(path.read_text())
+    for record in document["seeds"].values():
+        for split_name in ("val", "test"):
+            del record[split_name]["weighted_f1"]
+    for split_name in ("val", "test"):
+        del document["mean_std"][split_name]["weighted_f1"]
+    del document["intervals"]["test"]["weighted_f1"]
+    path.write_text(json.dumps(document))
+
+    old = rs.metrics_from_dict(document["seeds"]["0"]["test"])
+    assert np.isnan(old.weighted_f1)
+    assert main(["report", "--runs", str(root), "--include-dirty"]) == 0
+    assert "amplitude_stats | none | logreg" in capsys.readouterr().out
+    index = pq.read_table(rs.index_path(root)).to_pylist()
+    assert len(index) == 1
+    for column in ("test_weighted_f1_mean", "val_weighted_f1_std", "test_weighted_f1_lo"):
+        assert np.isnan(index[0][column]), column
+
+    # resuming the old run with a new seed keeps the old seed and writes null, not NaN
+    assert run(_config_file(tmp_path, seeds=[0, 1]), root, tmp_path / "cache") == 0
+    text = rs.metrics_path(run_id, root).read_text()
+    assert "NaN" not in text
+    resumed = json.loads(text)
+    assert resumed["seeds"]["0"]["test"]["weighted_f1"] is None
+    assert resumed["mean_std"]["test"]["weighted_f1"] == [None, None]
+    assert resumed["seeds"]["1"]["test"]["weighted_f1"] is not None
+
+
+def test_trainer_never_receives_test_windows(tmp_path, monkeypatch, capsys):
+    """A spy trainer sees exactly the train and val windows, none from the test room."""
+    from pydantic import BaseModel, ConfigDict
+
+    from csi_bench.core.windows import build_windows
+
+    seen: dict[str, int] = {}
+
+    class Fitted:
+        val_score = 0.5
+        provenance: dict = {}
+
+        def predict(self, windows):
+            return np.zeros(len(windows), dtype=np.int64)
+
+        def save(self, path):
+            Path(path).write_bytes(b"spy")
+
+    @registry.register("trainer", "spy")
+    class Spy:
+        VERSION = 1
+        min_window_len = 2
+
+        class Params(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+
+        def __init__(self, params=None) -> None:
+            self.params = params
+
+        def fit(self, train_windows, train_y, val_windows, val_y, seed):
+            seen["train"], seen["val"] = len(train_windows), len(val_windows)
+            return Fitted()
+
+    split = _holdout_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    path = _trainer_config_file(tmp_path, split, trainer={"name": "spy"})
+    assert main(["run", path]) == 0
+    run_id = _run_id(capsys)
+
+    # count the windows of each part as the runner builds them
+    from csi_bench.adapters.datasets.tor_vergata import TorVergata
+    from csi_bench.core.splitplan import load_split_plan
+
+    data = tmp_path / "data/csi_proc_python/saved_csi"
+    recs = TorVergata(TorVergata.Params(root=str(data))).load()
+    plan = load_split_plan(tmp_path / "splits/tor_vergata" / f"{split}.json", recs)
+    windows = build_windows(plan, recs, ["r1", "r2"], 4, 40)
+    counts = {p: sum(w.split == p for w in windows) for p in ("train", "val", "test")}
+    assert counts["test"] > 0
+    assert seen == {"train": counts["train"], "val": counts["val"]}
+    # every test window is from the held-out room r2, every train/val window from r1
+    assert {w.recording_id.split("/")[1][:2] for w in windows if w.split == "test"} == {"r2"}
+    assert {w.recording_id.split("/")[1][:2] for w in windows if w.split != "test"} == {"r1"}
+    predictions = pq.read_table(rs.predictions_path(run_id, 0, tmp_path / "runs")).to_pylist()
+    assert sum(row["split"] == "test" for row in predictions) == counts["test"]

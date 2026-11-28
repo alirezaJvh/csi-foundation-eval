@@ -1,0 +1,36 @@
+# CSI-Bench HP cross-environment comparison rows (Story 8.1) on the E05 hold-out plan of
+# csi_bench_hp_lwm_ft.yaml (fac6f49a120e: train E01-E04 E06 E27, test E05, gap 610),
+# w122 stride 61, all seven rooms selected (room_holdout: selection = train ∪ test rooms).
+# Runs on the Mac: `csi-bench sweep experiments/csi_bench_hp_cross_env.yaml --device mps`.
+#   item 0: frozen LWM as in csi_bench_hp_lwm.yaml (ant2, lwm_rescale_phase, cls, mean_std),
+#           heads logreg, mlp, svm                                                   3 runs
+#   item 1: the classical grid of csi_bench_hp_long_windows.yaml (ant2): 3 feature sets x
+#           2 feature selections x 3 heads (svm, knn, random_forest)                  18 runs
+# Total 21 runs. They appear in the report section `csi_bench_hp / room_holdout`, column
+# `E01+E02+E03+E04+E06+E27→E05`, beside the lwm_ft rows.
+dataset: csi_bench_hp
+split: "fac6f49a120e"  # room_holdout, E01-E04 E06 E27 → E05, gap 610
+selection: {rooms: [E01, E02, E03, E04, E05, E06, E27]}
+preprocessing: [ant2, lwm_rescale_phase]
+window_len: 122
+stride: 61
+extractors: [{name: lwm, params: {embedding: cls}}]
+pooler: mean_std
+feature_selection: null
+head: {name: logreg}
+seeds: [0]
+role: comparison
+sweep:
+  # ---- item 0: frozen LWM ---------------------------------------------------------------------
+  - head.name: [logreg, mlp, svm]
+  # ---- item 1: classical ----------------------------------------------------------------------
+  - preprocessing: [[ant2]]
+    pooler: [null]
+    extractors:
+      - [{name: amplitude_stats}]
+      - [{name: paper_beamforming}]
+      - [{name: amplitude_stats}, {name: paper_beamforming}]
+    feature_selection:
+      - null
+      - {mrmr: {k: [2, 3]}}
+    head.name: [svm, knn, random_forest]

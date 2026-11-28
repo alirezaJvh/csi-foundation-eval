@@ -1,0 +1,21 @@
+# LWM fine-tune, cross-room only (Story 8.1, AD-19): Padova room_holdout, two target rooms from
+# bedroom (bedroom→living_room, bedroom→laboratory).
+# 2 train_layers (last_2, all) x 2 target rooms = 4 runs, seed 0.
+# Inputs match the frozen LWM runs of padova_lwm.yaml: ant2, lwm_rescale_phase, embedding cls,
+# mean_std pooling (inside the trainer), w10 stride 9 (the best frozen cross-room window).
+# The plans have gap 64 > window 10. Validation comes from the train room (bedroom) only.
+# `split` and `selection.rooms` are paired: selection.rooms must equal train ∪ test rooms.
+dataset: padova
+split: "725a12be6b83"  # room_holdout, bedroom→living_room
+selection: {rooms: [bedroom, living_room]}
+preprocessing: [ant2, lwm_rescale_phase]
+window_len: 10
+stride: 9
+trainer: {name: lwm_ft, params: {train_layers: last_2}}
+seeds: [0]
+role: comparison
+sweep:
+  trainer.params.train_layers: [last_2, all]
+  "@target":
+    - {split: "725a12be6b83", selection.rooms: [bedroom, living_room]}
+    - {split: "99d235eb2f0e", selection.rooms: [bedroom, laboratory]}

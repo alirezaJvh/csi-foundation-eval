@@ -62,6 +62,7 @@ def matrix(n=3, d=2):
 def key(changes=None, split_hash="s", fitted=None, extractor=None):
     raw = {**BASE, **(changes or {})}
     config = ExperimentConfig.model_validate(raw)
+    assert config.extractors is not None
     return feature_cache_key(config, config.extractors[0], split_hash, fitted or FITTED)
 
 

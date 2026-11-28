@@ -1,0 +1,20 @@
+# LWM fine-tune, cross-environment (Story 8.1, AD-19): CSI-Bench HP, the official HAR
+# cross-env protocol (CSI-Bench `test_cross_env.json`, paper App. A.9 "Cross-Environment: E05").
+# Plan fac6f49a120e: room_holdout, train E01 E02 E03 E04 E06 E27 (val from these), test E05,
+# fractions 0.75/0.25, gap 610 (so w610 needs no new plan).
+# 2 train_layers (last_2, all) x 1 direction = 2 runs, seed 0.
+# Inputs match the frozen LWM runs of csi_bench_hp_lwm.yaml: ant2 (the adapter keeps tx0's 2
+# receive chains), lwm_rescale_phase, embedding cls, mean_std pooling (inside the trainer),
+# w122 stride 61 (about 1 s). w610 / stride 305 (the paper's 5 s) only if w122 looks promising.
+# Comparison rows on the same plan: experiments/csi_bench_hp_cross_env.yaml.
+dataset: csi_bench_hp
+split: "fac6f49a120e"  # room_holdout, E01-E04 E06 E27 → E05, gap 610
+selection: {rooms: [E01, E02, E03, E04, E05, E06, E27]}
+preprocessing: [ant2, lwm_rescale_phase]
+window_len: 122
+stride: 61
+trainer: {name: lwm_ft, params: {train_layers: last_2}}
+seeds: [0]
+role: comparison
+sweep:
+  trainer.params.train_layers: [last_2, all]
