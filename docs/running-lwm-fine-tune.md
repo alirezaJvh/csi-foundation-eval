@@ -12,7 +12,10 @@ optional and only makes the runs faster.
 | `experiments/padova_lwm_ft.yaml` | bedroom→living_room, bedroom→laboratory | 4 | 119k / 40k each (w10, stride 9) |
 | `experiments/csi_bench_hp_lwm_ft.yaml` | E01–E04, E06, E27 → E05 | 2 | 83k / 27k (w122, stride 61) |
 
-Each sweep runs `train_layers: last_2` and `all` for every direction, seed 0.
+tor_vergata runs `train_layers: last_2` and `all`. Padova and CSI-Bench run `last_2` and `last_4`
+(the last four of LWM's 12 layers), because `all` overfit the train room on tor_vergata.
+Every direction, seed 0. The timings below were measured for `last_2` and `all`; `last_4` falls
+between them.
 
 ## How long it takes on the Mac
 

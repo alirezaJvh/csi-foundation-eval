@@ -67,7 +67,7 @@ TRAINER_HEAD = "mlp"
 
 
 def trainer_layers(config: dict) -> str | None:
-    """`train_layers` of a trainer config (`last_2`, `all`), or None for extractor + head."""
+    """`train_layers` of a trainer config (`last_2`, `last_4`, `all`), or None otherwise."""
     trainer = config.get("trainer")
     if not trainer:
         return None

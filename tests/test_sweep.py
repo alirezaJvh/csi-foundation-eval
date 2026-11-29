@@ -754,9 +754,10 @@ def test_lwm_ft_sweeps_are_room_holdout_only(monkeypatch, name):
         ]
         assert c.preprocessing[0].params == {"ids": [0, 1]}  # ant2
         assert (c.role, c.seeds) == ("comparison", [0])
+    second = "all" if name == "tor_vergata_lwm_ft" else "last_4"  # `all` overfit on tor_vergata
     assert Counter(c.trainer.params["train_layers"] for c in configs if c.trainer) == {
         "last_2": len(directions),
-        "all": len(directions),
+        second: len(directions),
     }
     windows = {(c.window_len, c.stride) for c in configs}
     assert (

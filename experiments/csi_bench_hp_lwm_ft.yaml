@@ -2,7 +2,8 @@
 # cross-env protocol (CSI-Bench `test_cross_env.json`, paper App. A.9 "Cross-Environment: E05").
 # Plan fac6f49a120e: room_holdout, train E01 E02 E03 E04 E06 E27 (val from these), test E05,
 # fractions 0.75/0.25, gap 610 (so w610 needs no new plan).
-# 2 train_layers (last_2, all) x 1 direction = 2 runs, seed 0.
+# 2 train_layers (last_2, last_4) x 1 direction = 2 runs, seed 0. `all` overfit the train
+# room on tor_vergata (2026-11-29), so it is not run here.
 # Inputs match the frozen LWM runs of csi_bench_hp_lwm.yaml: ant2 (the adapter keeps tx0's 2
 # receive chains), lwm_rescale_phase, embedding cls, mean_std pooling (inside the trainer),
 # w122 stride 61 (about 1 s). w610 / stride 305 (the paper's 5 s) only if w122 looks promising.
@@ -17,4 +18,4 @@ trainer: {name: lwm_ft, params: {train_layers: last_2}}
 seeds: [0]
 role: comparison
 sweep:
-  trainer.params.train_layers: [last_2, all]
+  trainer.params.train_layers: [last_2, last_4]

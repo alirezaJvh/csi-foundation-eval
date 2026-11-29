@@ -8,11 +8,11 @@ standardises its input with a `BatchNorm1d` first, as the sklearn heads scale th
 LWM features vary across windows by about 1e-4 around offsets of about 0.05, which an unscaled
 MLP cannot separate.
 
-`train_layers: last_2` trains the last two encoder layers and the head (the embedding and the
-other layers stay frozen and run without gradients); `all` trains the embedding, every encoder
-layer and the head. The pretraining head (`linear`, `norm`, `decoder`) is never used. AdamW
-(backbone and head learning rates apart), at most `max_epochs` epochs, early stopping on val
-macro-F1 with `patience`; the best-val epoch's weights are restored.
+`train_layers: last_2` (or `last_4`) trains the last two (four) encoder layers and the head (the
+embedding and the other layers stay frozen and run without gradients); `all` trains the
+embedding, every encoder layer and the head. The pretraining head (`linear`, `norm`, `decoder`)
+is never used. AdamW (backbone and head learning rates apart), at most `max_epochs` epochs,
+early stopping on val macro-F1 with `patience`; the best-val epoch's weights are restored.
 
 This adapter keeps its own byte-identical copy of the `lwm` extractor's `_vendor/` (adapters
 never import each other), so `VENDOR_HASH` is the same. Device: the runner's default torch
@@ -53,7 +53,7 @@ D_MODEL = 128
 MAX_LEN = 513  # positional table size, CLS included
 MAX_ANTENNAS = PATCH_ROWS
 CLS_VALUE = 0.2  # upstream `tokenizer`: '[CLS]': 0.2 * np.ones(patch_size)
-TRAINED_LAST = 2  # encoder layers trained by `last_2`
+TRAINED_LAST = {"last_2": 2, "last_4": 4}  # encoder layers trained per `train_layers`
 HEAD_DROPOUT = 0.1  # as the backbone's own dropout
 VAR_FLOOR = 1e-12  # keeps the std's gradient finite when a window's CLS rows are equal
 PRETRAINING_HEAD = ("linear.", "norm.", "decoder.", "decoder_bias")
@@ -189,7 +189,7 @@ def _make_head(n_in: int, hidden: int, n_classes: int, generator: torch.Generato
 def set_trainable(backbone: nn.Module, train_layers: str) -> int:
     """Set `requires_grad` per `train_layers`; return how many leading layers stay frozen."""
     layers: Any = backbone.layers
-    n_frozen = len(layers) - TRAINED_LAST if train_layers == "last_2" else 0
+    n_frozen = len(layers) - TRAINED_LAST[train_layers] if train_layers in TRAINED_LAST else 0
     for name, param in backbone.named_parameters():
         if name.startswith(PRETRAINING_HEAD):
             trainable = False
@@ -268,7 +268,7 @@ class LwmFt:
     class Params(BaseModel):
         model_config = ConfigDict(extra="forbid")
 
-        train_layers: Literal["last_2", "all"]
+        train_layers: Literal["last_2", "last_4", "all"]
         max_epochs: int = Field(default=20, ge=1)
         patience: int = Field(default=5, ge=1)
         lr_backbone: PositiveFloat = 1e-4

@@ -156,6 +156,9 @@ def test_all_trains_the_embedding_and_every_layer_but_not_the_pretraining_head()
     assert ft.set_trainable(backbone, "last_2") == 10
     trainable = {n for n, p in backbone.named_parameters() if p.requires_grad}
     assert {n.split(".")[1] for n in trainable} == {"10", "11"}
+    assert ft.set_trainable(backbone, "last_4") == 8
+    trainable = {n for n, p in backbone.named_parameters() if p.requires_grad}
+    assert {n.split(".")[1] for n in trainable} == {"8", "9", "10", "11"}
 
 
 @needs_weights
