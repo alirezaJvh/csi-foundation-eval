@@ -828,3 +828,30 @@ def test_csi_bench_hp_cross_env_sweep_expands(monkeypatch):
     assert not any(c.trainer for c in configs)  # no fine-tuned LWM in this comparison
     # the lwm_ft runs keep the U02-inclusive plan, so they sit in another report column
     assert {c.split for c in _expand_file("csi_bench_hp_lwm_ft")} == {"fac6f49a120e"}
+
+
+def test_csi_bench_hp_lwm_ft_paper_sweep_expands(monkeypatch):
+    """Fine-tuned LWM on the paper's cross-env protocol, in the cross-env comparison column."""
+    monkeypatch.chdir(ROOT)
+    discover()
+    configs = _expand_file("csi_bench_hp_lwm_ft_paper")
+    assert len({compute_run_id(c) for c in configs}) == len(configs) == 2
+    rooms = ["E01", "E02", "E03", "E04", "E05", "E06", "E27"]
+    assert _cells(configs) == {("csi_bench_hp", "e860715541d5", 610, 305, tuple(rooms))}
+    assert _cells(configs) == _cells(_expand_file("csi_bench_hp_cross_env"))
+    # last_4 runs first
+    assert [c.trainer.params["train_layers"] for c in configs if c.trainer] == ["last_4", "last_2"]
+    for c in configs:
+        path = find_split(c.dataset, c.split)
+        params = read_plan_params(path)
+        check_split_rooms("room_holdout", params, c.selection.rooms, c.role)
+        assert c.window_len <= params["gap_packets"]
+        assert c.trainer is not None and c.trainer.name == "lwm_ft"
+        assert {k: c.trainer.params[k] for k in ("max_epochs", "patience")} == {
+            "max_epochs": 100,
+            "patience": 10,
+        }
+        assert (c.extractors, c.head, c.pooler, c.feature_selection) == (None, None, None, None)
+        assert [s.name for s in c.preprocessing] == ["antennas", "global_rescale", "phase_sanitize"]
+        assert c.preprocessing[0].params == {"ids": [0, 1]}  # ant2
+        assert (c.role, c.seeds) == ("comparison", [0])

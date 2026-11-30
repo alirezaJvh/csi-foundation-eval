@@ -1,0 +1,21 @@
+# LWM fine-tune on CSI-Bench HP with the CSI-Bench paper's cross-env protocol (Table 13), so
+# the runs sit in the same report column as experiments/csi_bench_hp_cross_env.yaml (classical,
+# frozen LWM, WavesFM, Mantis) and beside the paper's rows.
+# Plan e860715541d5: room_holdout, train E01-E04 E06 E27 (val from these rooms), test all of
+# E05, without user U02 (the paper's cross-user hold-out), gap 610. 5 s windows: w610 stride 305.
+# Inputs as csi_bench_hp_lwm_ft.yaml (ant2, lwm_rescale_phase; cls + mean_std inside the trainer).
+# Up to 100 epochs with early stopping on val macro-F1, patience 10 (the w122 last_2 run of
+# csi_bench_hp_lwm_ft.yaml stopped at epoch 17 with patience 5, best epoch 12).
+# 2 runs, last_4 first, then last_2, seed 0.
+# Runs on the Mac: `caffeinate -i csi-bench sweep experiments/csi_bench_hp_lwm_ft_paper.yaml --device mps`.
+dataset: csi_bench_hp
+split: "e860715541d5"  # room_holdout, E01-E04 E06 E27 → E05, gap 610, without user_U02
+selection: {rooms: [E01, E02, E03, E04, E05, E06, E27]}
+preprocessing: [ant2, lwm_rescale_phase]
+window_len: 610
+stride: 305
+trainer: {name: lwm_ft, params: {train_layers: last_4, max_epochs: 100, patience: 10}}
+seeds: [0]
+role: comparison
+sweep:
+  trainer.params.train_layers: [last_4, last_2]
