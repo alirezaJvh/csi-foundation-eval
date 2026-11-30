@@ -98,5 +98,6 @@ development_status:
 
   epic-8: in-progress
   8-1-lwm-fine-tune-cross-room: done
-  8-2-lwm-fine-tune-runs-on-mac: review
+  8-2-lwm-fine-tune-runs-on-mac: done
+  8-3-csi-bench-cross-env-paper-comparison: review
   epic-8-retrospective: optional

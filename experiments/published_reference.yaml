@@ -4,3 +4,20 @@ published:
   r1: 99.41
   r2: 99.59
   mixed: 97.37
+# CSI-Bench paper (arXiv 2505.21866v2) Table 13, HAR cross-environment rows: train on the
+# official HAR train environments, test on E05. Percent, mean and std over 3 runs. The paper
+# pools all 10 devices and reports weighted F1. Our runs use the HP device only and drop
+# user U02 (plan e860715541d5, experiments/csi_bench_hp_cross_env.yaml), so the numbers are a
+# reference, not a like-for-like comparison. `report` prints them under the
+# `csi_bench_hp / room_holdout` comparison; only `published` above is read for the leakage table.
+csi_bench_hp_cross_env:
+  source: "CSI-Bench, arXiv 2505.21866v2, Table 13 (HAR, cross-environment)"
+  notes: "all 10 devices; weighted F1; mean ± std over 3 runs"
+  models:
+    LSTM: {acc: 53.65, acc_std: 0.89, f1: 46.22, f1_std: 0.72}
+    MLP: {acc: 52.15, acc_std: 0.85, f1: 43.45, f1_std: 1.40}
+    PatchTST: {acc: 56.85, acc_std: 0.63, f1: 49.55, f1_std: 0.47}
+    ResNet18: {acc: 57.98, acc_std: 0.87, f1: 50.90, f1_std: 0.96}
+    TimeSformer-1D: {acc: 54.65, acc_std: 0.93, f1: 46.63, f1_std: 0.79}
+    Transformer: {acc: 54.92, acc_std: 0.98, f1: 47.17, f1_std: 1.12}
+    ViT: {acc: 58.87, acc_std: 1.12, f1: 51.86, f1_std: 1.31}

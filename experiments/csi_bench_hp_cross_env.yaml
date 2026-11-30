@@ -1,19 +1,26 @@
-# CSI-Bench HP cross-environment comparison rows (Story 8.1) on the E05 hold-out plan of
-# csi_bench_hp_lwm_ft.yaml (fac6f49a120e: train E01-E04 E06 E27, test E05, gap 610),
-# w122 stride 61, all seven rooms selected (room_holdout: selection = train ∪ test rooms).
+# CSI-Bench HP cross-environment comparison with the CSI-Bench paper (Story 8.3).
+# Protocol of the paper's Table 13 (HAR cross-env) on our HP recordings: train on E01-E04, E06
+# and E27 (val from these rooms), test on all of E05, without user U02 (the paper's cross-user
+# hold-out, absent from its official HAR `train_id.json`). Plan e860715541d5: room_holdout,
+# gap 610, exclude [user_U02]. 5 s windows: w610 stride 305 (stride = window/2, as in
+# csi_bench_hp_long_windows.yaml). All seven rooms selected (selection = train ∪ test rooms).
 # Runs on the Mac: `csi-bench sweep experiments/csi_bench_hp_cross_env.yaml --device mps`.
 #   item 0: frozen LWM as in csi_bench_hp_lwm.yaml (ant2, lwm_rescale_phase, cls, mean_std),
 #           heads logreg, mlp, svm                                                   3 runs
 #   item 1: the classical grid of csi_bench_hp_long_windows.yaml (ant2): 3 feature sets x
 #           2 feature selections x 3 heads (svm, knn, random_forest)                  18 runs
-# Total 21 runs. They appear in the report section `csi_bench_hp / room_holdout`, column
-# `E01+E02+E03+E04+E06+E27→E05`, beside the lwm_ft rows.
+#   item 2: WavesFM (cls, patch_mean) x logreg, mlp, svm and Mantis (rand, mean adapter) x
+#           logreg, mlp, as full_comparison.yaml item 14 (ant2)                       10 runs
+# Total 31 runs. No fine-tuned LWM here. They appear in the report section
+# `csi_bench_hp / room_holdout`, column `E01+E02+E03+E04+E06+E27→E05 -user_U02`, apart from the
+# U02-inclusive lwm_ft column, and are followed by the paper's Table 13 rows
+# (experiments/published_reference.yaml, key csi_bench_hp_cross_env).
 dataset: csi_bench_hp
-split: "fac6f49a120e"  # room_holdout, E01-E04 E06 E27 → E05, gap 610
+split: "e860715541d5"  # room_holdout, E01-E04 E06 E27 → E05, gap 610, without user_U02
 selection: {rooms: [E01, E02, E03, E04, E05, E06, E27]}
 preprocessing: [ant2, lwm_rescale_phase]
-window_len: 122
-stride: 61
+window_len: 610
+stride: 305
 extractors: [{name: lwm, params: {embedding: cls}}]
 pooler: mean_std
 feature_selection: null
@@ -34,3 +41,18 @@ sweep:
       - null
       - {mrmr: {k: [2, 3]}}
     head.name: [svm, knn, random_forest]
+  # ---- item 2: WavesFM + Mantis ---------------------------------------------------------------
+  - preprocessing: [[ant2]]
+    pooler: [null]
+    feature_selection: [null]
+    "@model":  # heads x extractors, without Mantis svm
+      - {head.name: logreg, extractors: [{name: wavesfm, params: {embedding: cls}}]}
+      - {head.name: logreg, extractors: [{name: wavesfm, params: {embedding: patch_mean}}]}
+      - {head.name: logreg, extractors: [{name: mantis, params: {embedding: cls, channel_adapter: rand}}]}
+      - {head.name: logreg, extractors: [{name: mantis, params: {embedding: cls, channel_adapter: mean}}]}
+      - {head.name: mlp, extractors: [{name: wavesfm, params: {embedding: cls}}]}
+      - {head.name: mlp, extractors: [{name: wavesfm, params: {embedding: patch_mean}}]}
+      - {head.name: mlp, extractors: [{name: mantis, params: {embedding: cls, channel_adapter: rand}}]}
+      - {head.name: mlp, extractors: [{name: mantis, params: {embedding: cls, channel_adapter: mean}}]}
+      - {head.name: svm, extractors: [{name: wavesfm, params: {embedding: cls}}]}
+      - {head.name: svm, extractors: [{name: wavesfm, params: {embedding: patch_mean}}]}

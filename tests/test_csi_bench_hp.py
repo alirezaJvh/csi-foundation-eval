@@ -275,3 +275,23 @@ def test_real_dataset():
     for rid, blocks in cross_env.blocks.items():
         assert (blocks["test"] != (0, 0)) == (rid in e05)
         assert (blocks["train"] == (0, 0)) == (rid in e05)
+    # Story 8.3: the same protocol without user U02, the paper's cross-user hold-out (absent
+    # from the official HAR `train_id.json`); U02 recordings get three empty blocks
+    no_u02 = RoomHoldout(
+        RoomHoldout.Params(
+            train_rooms=["E01", "E02", "E03", "E04", "E06", "E27"],
+            test_rooms=["E05"],
+            gap_packets=610,
+            exclude=["user_U02"],
+        )
+    ).split(recs, "csi_bench_hp")
+    assert no_u02.split_hash == "e860715541d5"
+    assert no_u02.params["exclude"] == ["user_U02"]
+    assert load_split_plan(COMMITTED / "e860715541d5.json", recs) == no_u02
+    u02 = {r.recording_id for r in recs if "user_U02" in r.recording_id.split("/")}
+    assert u02 and not u02 & e05
+    for rid, blocks in no_u02.blocks.items():
+        if rid in u02:
+            assert blocks == {"train": (0, 0), "val": (0, 0), "test": (0, 0)}
+        else:
+            assert blocks == cross_env.blocks[rid]

@@ -344,6 +344,13 @@ def room_setting(rooms: list[str]) -> str:
     return "+".join(chosen)
 
 
-def room_direction(train_rooms: list[str], test_rooms: list[str]) -> str:
-    """The report column of a `room_holdout` run, e.g. `r1→r2`."""
-    return f"{room_setting(train_rooms)}{DIRECTION}{room_setting(test_rooms)}"
+def room_direction(
+    train_rooms: list[str], test_rooms: list[str], exclude: list[str] | None = None
+) -> str:
+    """The report column of a `room_holdout` run, e.g. `r1→r2`.
+
+    A plan that excludes recordings appends ` -<segment>` per excluded segment, e.g.
+    `E01+E02→E05 -user_U02`, so it never shares a column with the plan without exclusions.
+    """
+    direction = f"{room_setting(train_rooms)}{DIRECTION}{room_setting(test_rooms)}"
+    return "".join([direction, *(f" -{seg}" for seg in exclude or [])])

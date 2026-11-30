@@ -43,10 +43,14 @@ twice and differ only in the test room.
 
 1. tor_vergata. Look at its rows in `report` before going on.
 2. Padova.
-3. CSI-Bench. Its frozen-LWM and classical comparison rows on the same E05 plan come from
-   `experiments/csi_bench_hp_cross_env.yaml`, which has not been run yet. Run it as its own
-   sweep (`--device mps`, since frozen LWM embeds on the GPU), before or after the `lwm_ft`
-   sweeps, not at the same time.
+3. CSI-Bench. The `lwm_ft` runs use the E05 plan `fac6f49a120e`. The comparison with the
+   CSI-Bench paper (Table 13, cross-environment) is a separate sweep,
+   `experiments/csi_bench_hp_cross_env.yaml` (Story 8.3). It follows the paper's protocol
+   on plan `e860715541d5`, which also leaves out user U02, at 5 s windows (w610). It runs
+   classical ML, frozen LWM, WavesFM and Mantis, with no fine-tuned LWM. Run it as its own
+   sweep (`--device mps`, since the frozen models embed on the GPU), before or after the
+   `lwm_ft` sweeps, not at the same time. Its rows get their own report column,
+   `E01+E02+E03+E04+E06+E27→E05 -user_U02`, followed by the paper's Table 13 rows.
 
 ## Running on the Mac
 

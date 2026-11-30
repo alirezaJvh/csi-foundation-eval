@@ -1,4 +1,5 @@
 import hashlib
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -774,16 +775,37 @@ def test_csi_bench_hp_cross_env_sweep_expands(monkeypatch):
     monkeypatch.chdir(ROOT)
     discover()
     configs = _expand_file("csi_bench_hp_cross_env")
-    assert len({compute_run_id(c) for c in configs}) == len(configs) == 3 + 18
+    assert len({compute_run_id(c) for c in configs}) == len(configs) == 3 + 18 + 10
     rooms = ["E01", "E02", "E03", "E04", "E05", "E06", "E27"]
-    assert _cells(configs) == {("csi_bench_hp", "fac6f49a120e", 122, 61, tuple(rooms))}
+    assert _cells(configs) == {("csi_bench_hp", "e860715541d5", 610, 305, tuple(rooms))}
     frozen = [c for c in configs if c.extractors and c.extractors[0].name == "lwm"]
     assert sorted(c.head.name for c in frozen if c.head) == ["logreg", "mlp", "svm"]
     for c in frozen:
         assert c.pooler is not None and c.pooler.name == "mean_std"
         assert c.extractors and c.extractors[0].params == {"embedding": "cls"}
         assert [s.name for s in c.preprocessing] == ["antennas", "global_rescale", "phase_sanitize"]
-    classical = [c for c in configs if c not in frozen]
+    fm_names = {"wavesfm", "mantis"}
+    fm = [c for c in configs if c.extractors and c.extractors[0].name in fm_names]
+    assert sorted(
+        (c.extractors[0].name, json.dumps(c.extractors[0].params, sort_keys=True), c.head.name)
+        for c in fm
+        if c.extractors and c.head
+    ) == sorted(
+        [
+            ("wavesfm", json.dumps({"embedding": e}), head)
+            for e in ("cls", "patch_mean")
+            for head in ("logreg", "mlp", "svm")
+        ]
+        + [
+            ("mantis", json.dumps({"channel_adapter": a, "embedding": "cls"}), head)
+            for a in ("rand", "mean")
+            for head in ("logreg", "mlp")
+        ]
+    )
+    for c in fm:
+        assert [s.name for s in c.preprocessing] == ["antennas"]
+        assert c.pooler is None and c.feature_selection is None and c.trainer is None
+    classical = [c for c in configs if c not in frozen and c not in fm]
     assert {
         (
             tuple(e.name for e in c.extractors or []),
@@ -803,5 +825,6 @@ def test_csi_bench_hp_cross_env_sweep_expands(monkeypatch):
     }
     assert all([s.name for s in c.preprocessing] == ["antennas"] for c in classical)
     assert all(c.pooler is None and c.trainer is None for c in classical)
-    # the lwm_ft rows share this plan and window, so they sit in the same report column
-    assert _cells(_expand_file("csi_bench_hp_lwm_ft")) == _cells(configs)
+    assert not any(c.trainer for c in configs)  # no fine-tuned LWM in this comparison
+    # the lwm_ft runs keep the U02-inclusive plan, so they sit in another report column
+    assert {c.split for c in _expand_file("csi_bench_hp_lwm_ft")} == {"fac6f49a120e"}

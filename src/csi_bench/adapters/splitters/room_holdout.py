@@ -1,10 +1,14 @@
-"""Cross-room split: train | gap | val blocks in the train rooms, whole test-room recordings."""
+"""Cross-room split: train | gap | val blocks in the train rooms, whole test-room recordings.
+
+`exclude` lists `/`-separated segments of `recording_id` (e.g. `user_U02`); a recording with
+any of them gets three empty blocks, as a recording outside both room sets does.
+"""
 
 import dataclasses
 import math
 from collections import defaultdict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from csi_bench.core.contracts import Recording, SplitPlan
 from csi_bench.core.errors import ConfigError, DataError
@@ -23,6 +27,12 @@ class RoomHoldout:
         test_rooms: list[str]
         fractions: tuple[float, float] = (0.75, 0.25)
         gap_packets: int = 64
+        exclude: list[str] = []
+
+        @field_validator("exclude")
+        @classmethod
+        def _normalise(cls, v: list[str]) -> list[str]:
+            return sorted(set(v))  # order and duplicates never change the plan
 
     def __init__(self, params: "RoomHoldout.Params") -> None:
         self.params = params
@@ -36,21 +46,33 @@ class RoomHoldout:
             raise ConfigError("gap_packets must be >= 0")
         if any(f <= 0 for f in p.fractions) or not math.isclose(sum(p.fractions), 1.0):
             raise ConfigError(f"fractions must be > 0 and sum to 1, got {p.fractions}")
+        if any(not seg or "/" in seg for seg in p.exclude):
+            raise ConfigError(f"exclude entries must be non-empty path segments, got {p.exclude}")
 
     def split(self, recordings: list[Recording], dataset: str) -> SplitPlan:
         p = self.params
         gap = p.gap_packets
         _, f_val = p.fractions
         train_rooms, test_rooms = set(p.train_rooms), set(p.test_rooms)
-        missing = sorted((train_rooms | test_rooms) - {r.room for r in recordings})
+        excluded = set(p.exclude)
+        segments = {seg for r in recordings for seg in r.recording_id.split("/")}
+        unmatched = sorted(excluded - segments)
+        if unmatched:
+            raise ConfigError(f"exclude entries {unmatched} match no recording_id segment")
+        kept = [r for r in recordings if not excluded & set(r.recording_id.split("/"))]
+        missing = sorted((train_rooms | test_rooms) - {r.room for r in kept})
         if missing:
-            known = sorted({r.room for r in recordings})
-            raise ConfigError(f"rooms {missing} have no recordings; dataset rooms: {known}")
+            known = sorted({r.room for r in kept})
+            raise ConfigError(
+                f"rooms {missing} have no recordings (after exclude); dataset rooms: {known}"
+            )
         blocks: dict[str, dict[str, tuple[int, int]]] = {}
         sizes: dict[int, dict[str, int]] = defaultdict(lambda: dict.fromkeys(PARTS, 0))
         for rec in sorted(recordings, key=lambda r: r.recording_id):
             n = rec.meta.n_packets
-            if rec.room in train_rooms:
+            if excluded & set(rec.recording_id.split("/")):
+                blocks[rec.recording_id] = dict.fromkeys(PARTS, EMPTY)
+            elif rec.room in train_rooms:
                 usable = n - gap
                 val = math.floor(f_val * usable)
                 train = usable - val
@@ -77,10 +99,13 @@ class RoomHoldout:
             for part in PARTS:
                 if sizes[label][part] <= 0:
                     raise DataError(f"class {label} has no {part} packets")
+        params = p.model_dump(mode="json")
+        if not params["exclude"]:
+            del params["exclude"]  # keeps the hashes of plans written before `exclude` existed
         plan = SplitPlan(
             dataset=dataset,
             splitter=ROOM_HOLDOUT,
-            params=p.model_dump(mode="json"),
+            params=params,
             gap_packets=gap,
             blocks=blocks,
             source_sha256={r.recording_id: r.meta.source_sha256 for r in recordings},

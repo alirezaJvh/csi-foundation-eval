@@ -9,7 +9,8 @@ Fine-tune LWM v1.1 end to end with a classifier head on the same splits, windows
 ## Stories
 
 - Story 8.1: LWM fine-tune, cross-room on all three datasets (trainer, configs, CSI-Bench E05 plan) — done
-- Story 8.2: LWM fine-tune runs on the Mac (MPS), staged — runbook `docs/running-lwm-fine-tune.md`
+- Story 8.2: LWM fine-tune runs on the Mac (MPS), staged — runbook `docs/running-lwm-fine-tune.md` — done
+- Story 8.3: CSI-Bench cross-environment comparison with the CSI-Bench paper (Table 13) — `RoomHoldout` `exclude` param, U02-free E05 plan `e860715541d5`, 31-run sweep `experiments/csi_bench_hp_cross_env.yaml` (w610; classical, frozen LWM, WavesFM, Mantis; no fine-tuned LWM), paper rows in `report`
 
 ## Requirements & Constraints
 
@@ -39,5 +40,6 @@ Fine-tune LWM v1.1 end to end with a classifier head on the same splits, windows
 ## Cross-Story Dependencies
 
 - 8.2 depends on 8.1's trainer and its three configs.
+- 8.3 depends on the 8.1 cross-env plan (`fac6f49a120e`) and the sweep it retargets (`experiments/csi_bench_hp_cross_env.yaml`), and on the Epic 7 WavesFM/Mantis extractors and the `full_comparison.yaml` `&fm_models` grid.
 - Builds on: Epic 4 (`room_holdout` splitter, bootstrap CIs, readable run layout), Epic 5 (frozen LWM extractor, vendor code, `lwm_rescale_phase` preset, best frozen window), Epic 6 (Padova/CSI-Bench loaders, device option and parallel-safe cache from 6.5, Padova long-window plans), Epic 7.3 (frozen-model sweep runs on the Mac in parallel; `lwm_ft` rows sit beside those results).
-- The CSI-Bench cross-environment plan (`fac6f49a120e`) and its frozen-LWM and classical comparison configs (`experiments/csi_bench_hp_cross_env.yaml`) were added in 8.1.
+- The CSI-Bench cross-environment plan (`fac6f49a120e`) and its frozen-LWM and classical comparison configs (`experiments/csi_bench_hp_cross_env.yaml`) were added in 8.1. Story 8.3 retargeted that sweep to the paper protocol (plan `e860715541d5`, without user U02, w610); the `lwm_ft` runs stay on `fac6f49a120e`.

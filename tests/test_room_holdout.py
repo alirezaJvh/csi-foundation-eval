@@ -104,11 +104,73 @@ def test_directions_have_distinct_hashes():
         (("r1",), ("r2",), {"fractions": (0.5, 0.6)}),
         (("r1",), ("r2",), {"fractions": (1.0, 0.0)}),
         (("r1",), ("r2",), {"gap_packets": -1}),
+        (("r1",), ("r2",), {"exclude": [""]}),
+        (("r1",), ("r2",), {"exclude": ["user/U02"]}),
     ],
 )
 def test_bad_params(train, test, params):
     with pytest.raises(ConfigError):
         _splitter(train, test, **params)
+
+
+def _user_recs() -> list[Recording]:
+    return [
+        _rec(f"d/user_U{u}/{room}_{i}", room, i % 2, 1000 + i)
+        for u in ("01", "02")
+        for room in ("r1", "r2")
+        for i in range(2)
+    ]
+
+
+def test_exclude_empties_recordings_with_the_segment():
+    recs = _user_recs()
+    plan = _splitter(exclude=["user_U02"]).split(recs, "d")
+    full = _splitter().split(recs, "d")
+    for rid, blocks in plan.blocks.items():
+        if "/user_U02/" in rid:
+            assert blocks == {"train": (0, 0), "val": (0, 0), "test": (0, 0)}
+        else:
+            assert blocks == full.blocks[rid]
+    assert plan.params["exclude"] == ["user_U02"]
+    assert plan.split_hash != full.split_hash
+    check_splitter(_splitter(exclude=["user_U02"]), recs, "d")
+
+
+def test_exclude_matches_whole_segments_only():
+    with pytest.raises(ConfigError, match="user_U0"):  # a prefix of a segment matches nothing
+        _splitter(exclude=["user_U0"]).split(_user_recs(), "d")
+
+
+def test_no_exclusion_keeps_params_and_hash():
+    plan = _splitter().split(_recs(), "d")
+    assert "exclude" not in plan.params
+    assert _splitter(exclude=[]).split(_recs(), "d") == plan
+
+
+def test_exclusion_that_removes_a_class_from_a_part():
+    recs = [*_recs(), _rec("d/x/r2_9", "r2", 2), _rec("d/r1_9", "r1", 2)]
+    _splitter().split(recs, "d")
+    with pytest.raises(DataError, match="class 2 has no test"):
+        _splitter(exclude=["x"]).split(recs, "d")
+
+
+def test_exclude_entry_matching_nothing_is_refused():
+    with pytest.raises(ConfigError, match="user_u02"):
+        _splitter(exclude=["user_U02", "user_u02"]).split(_user_recs(), "d")
+
+
+def test_exclude_that_empties_a_listed_room_is_refused():
+    recs = [*_recs(), _rec("d/x/r3_0", "r3", 0), _rec("d/x/r3_1", "r3", 1)]
+    _splitter(test=("r2", "r3")).split(recs, "d")
+    with pytest.raises(ConfigError, match="r3"):
+        _splitter(test=("r2", "r3"), exclude=["x"]).split(recs, "d")
+
+
+def test_exclude_order_and_duplicates_do_not_matter():
+    recs = [*_user_recs(), _rec("d/user_U03/r1_9", "r1", 0)]
+    a = _splitter(exclude=["user_U03", "user_U02", "user_U02"]).split(recs, "d")
+    b = _splitter(exclude=["user_U02", "user_U03"]).split(recs, "d")
+    assert a == b and a.params["exclude"] == ["user_U02", "user_U03"]
 
 
 def test_listed_room_without_recordings():
@@ -166,6 +228,12 @@ def test_direction_and_slug():
     }
     assert rs.run_slug(config) == "amplitude_stats-none-logreg-mixed-w40"
     assert rs.run_slug(config, "r2→r1") == "amplitude_stats-none-logreg-r2_to_r1-w40"
+    direction = rs.room_direction(["E01", "E02"], ["E05"], ["user_U02"])
+    assert direction == "E01+E02→E05 -user_U02"
+    assert rs.room_direction(["E01"], ["E05"], []) == "E01→E05"
+    assert (
+        rs.run_slug(config, direction) == "amplitude_stats-none-logreg-e01+e02_to_e05_-user_u02-w40"
+    )
 
 
 def test_committed_plans_are_the_two_directions():

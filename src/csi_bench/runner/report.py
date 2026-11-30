@@ -1,6 +1,7 @@
 """`csi-bench report`: refresh the run index and print the comparison table (AD-13)."""
 
 import json
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -23,6 +24,9 @@ from csi_bench.runner.migrate import find_legacy_dirs
 DEFAULT_REFERENCE = "experiments/published_reference.yaml"
 _SCORES = ("macro_f1", "accuracy")
 _TIME_BLOCK = "time_block"
+# The section that gets the CSI-Bench paper's Table 13 block, and its key in the reference file
+_CROSS_ENV_SECTION = ("csi_bench_hp", ROOM_HOLDOUT)
+_CROSS_ENV_KEY = "csi_bench_hp_cross_env"
 
 
 def _read_json(path: Path) -> dict:
@@ -63,7 +67,9 @@ def _room_column(config: dict, dataset: str, splitter: str, split_root: str | Pa
     if splitter == ROOM_HOLDOUT:
         try:
             params = read_plan_params(find_split(dataset, config.get("split"), split_root))
-            return rs.room_direction(params["train_rooms"], params["test_rooms"])
+            return rs.room_direction(
+                params["train_rooms"], params["test_rooms"], params.get("exclude")
+            )
         except (DataError, KeyError, TypeError):
             pass
     return rs.room_setting(config["selection"]["rooms"])
@@ -178,7 +184,7 @@ def _pm(row: dict, split: str, score: str) -> str:
 
 def _interval(row: dict, score: str) -> str:
     lo, hi = row.get(f"test_{score}_lo"), row.get(f"test_{score}_hi")
-    if lo is None or hi is None:
+    if lo is None or hi is None or math.isnan(lo) or math.isnan(hi):
         return "[-]"
     return f"[{100 * lo:.2f}, {100 * hi:.2f}]"
 
@@ -187,11 +193,21 @@ def _single(row: dict) -> list[str]:
     return [c for c in (row.get("single_recording_classes") or "").split(",") if c]
 
 
+def _is_number(value: Any) -> bool:
+    return value is not None and not math.isnan(value)
+
+
 def _cell(row: dict) -> str:
-    """`F1 <mean> [lo, hi] acc <mean> [lo, hi]`, with `*` if a class has one test recording."""
+    """`F1 <mean> [lo, hi] acc <mean> [lo, hi]`, then `wF1 <mean> [lo, hi]` when the run has
+    weighted F1 (runs scored before it existed have NaN and keep the old cell), with `*` if a
+    class has one test recording.
+    """
+    labels = [("F1", "macro_f1"), ("acc", "accuracy")]
+    if _is_number(row.get("test_weighted_f1_mean")):
+        labels.append(("wF1", "weighted_f1"))
     scores = " ".join(
         f"{label} {100 * row[f'test_{score}_mean']:.2f} {_interval(row, score)}"
-        for label, score in (("F1", "macro_f1"), ("acc", "accuracy"))
+        for label, score in labels
     )
     return f"{scores} *" if _single(row) else scores
 
@@ -346,6 +362,43 @@ def _load_reference(path: str | Path) -> dict:
         raise ConfigError(f"cannot read published reference {path}: {e}") from e
 
 
+def _load_cross_env(path: str | Path) -> dict | None:
+    """The `csi_bench_hp_cross_env` block of the reference file; None if file or key is absent."""
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    except yaml.YAMLError as e:
+        raise ConfigError(f"cannot read published reference {path}: {e}") from e
+    block = raw.get(_CROSS_ENV_KEY) if isinstance(raw, dict) else None
+    if block is None:
+        return None
+    try:
+        models = {
+            str(name): {k: float(v[k]) for k in ("acc", "acc_std", "f1", "f1_std")}
+            for name, v in block["models"].items()
+        }
+        return {"source": str(block["source"]), "notes": str(block["notes"]), "models": models}
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ConfigError(f"{path}: malformed {_CROSS_ENV_KEY}: {e}") from e
+
+
+def _cross_env_table(reference: dict) -> list[str]:
+    """The paper's cross-environment rows: accuracy and weighted F1, mean ± std %."""
+    body = [
+        [name, f"{v['acc']:.2f}±{v['acc_std']:.2f}", f"{v['f1']:.2f}±{v['f1_std']:.2f}"]
+        for name, v in reference["models"].items()
+    ]
+    return [
+        f"Published: {reference['source']} ({reference['notes']})",
+        "Not like for like: the paper pools all 10 devices; ours are HP only, without user U02,",
+        "one seed with 95% bootstrap CIs, variant chosen on val macro F1 (paper: 3 runs).",
+        "The paper's F1 is weighted: compare it with our wF1 in the -user_U02 column.",
+        "",
+        *_grid(["model", "accuracy", "weighted F1"], body),
+    ]
+
+
 def sweep_run_ids(path: str | Path, split_root: str | Path = "splits") -> set[str]:
     """The run ids of a sweep file's expansion, loaded as `csi-bench sweep` loads it."""
     try:
@@ -436,6 +489,7 @@ def report(
                         )
         has_reference = any(r["role"] == "reference" for r in usable)
         published = _load_reference(reference_path) if has_reference else None
+        cross_env = _load_cross_env(reference_path) if _CROSS_ENV_SECTION in sections else None
     except ConfigError as e:
         sys.stderr.write(f"error: {e}\n")
         return 2
@@ -446,7 +500,8 @@ def report(
     for dataset, splitter in sorted(sections):
         heading = f"{dataset} / {splitter}"
         out += ["", heading, "=" * len(heading), ""]
-        out += _section(sections[dataset, splitter], root, all_variants, published, splitter)
+        extra = cross_env if (dataset, splitter) == _CROSS_ENV_SECTION else None
+        out += _section(sections[dataset, splitter], root, all_variants, published, splitter, extra)
     for dataset in sorted({d for d, _ in sections}):
         random_side = [
             r for r in sections.get((dataset, "random_window"), []) if r["role"] == "reference"
@@ -496,8 +551,11 @@ def _section(
     all_variants: bool,
     published: dict | None,
     splitter: str | None = None,
+    cross_env: dict | None = None,
 ) -> list[str]:
     """The comparison and reference tables of one `(dataset, splitter)` section.
+
+    `cross_env` (the CSI-Bench paper's Table 13 rows) is printed right after the comparison.
 
     A `room_holdout` section has one column per direction present (`r1→r2`, `r2→r1`) and no
     published row; the others have the room columns `r1`, `r2`, `mixed`, unless a row's room
@@ -520,6 +578,8 @@ def _section(
     if comparison:
         out += ["Comparison (test score of the variant with the best tuning-stage val F1)", ""]
         out += _comparison(comparison, root, None, columns(comparison))
+        if cross_env is not None:
+            out += ["", *_cross_env_table(cross_env)]
         if all_variants:
             out += ["", "All variants", ""] + _variants(comparison)
         stability = _stability(comparison, root)

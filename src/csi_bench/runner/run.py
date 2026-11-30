@@ -934,7 +934,7 @@ def _direction(config: ExperimentConfig, splitter: str) -> str | None:
         return None
     try:
         params = read_plan_params(find_split(config.dataset, config.split))
-        return rs.room_direction(params["train_rooms"], params["test_rooms"])
+        return rs.room_direction(params["train_rooms"], params["test_rooms"], params.get("exclude"))
     except (DataError, KeyError, TypeError):
         return None
 

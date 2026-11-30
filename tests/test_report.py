@@ -378,6 +378,81 @@ def test_room_holdout_section_has_direction_columns(runs, tmp_path, capsys):
     assert (columns["x12"], columns["x21"], columns["aaa"]) == ("r1→r2", "r2→r1", "r1")
 
 
+def _cross_env_plans(split_root):
+    folder = split_root / "csi_bench_hp"
+    folder.mkdir(parents=True)
+    train = ["E01", "E02", "E03", "E04", "E06", "E27"]
+    for name, extra in (("full", {}), ("nou02", {"exclude": ["user_U02"]})):
+        params = {"train_rooms": train, "test_rooms": ["E05"], **extra}
+        plan = {"splitter": "room_holdout", "params": params}
+        (folder / f"{name}.json").write_text(json.dumps(plan))
+
+
+def _cross_env_runs(root, split_root):
+    _cross_env_plans(split_root)
+    rooms = ["E01", "E02", "E03", "E04", "E05", "E06", "E27"]
+    for run_id, split, head in (("old", "full", "svm"), ("new", "nou02", "svm")):
+        config = {**_config(rooms, head=head), "dataset": "csi_bench_hp", "split": split}
+        _make_run(root, run_id, config, 0.9, 0.5, split_hash=split, splitter="room_holdout")
+    path = rs.metrics_path("new", root)
+    document = json.loads(path.read_text())
+    document["mean_std"]["test"]["weighted_f1"] = [0.4321, 0.01]
+    path.write_text(json.dumps(document))
+
+
+def test_cross_env_columns_wf1_and_paper_block(tmp_path, capsys):
+    from csi_bench.runner.report import report
+
+    root, split_root = tmp_path / "runs", tmp_path / "splits"
+    _cross_env_runs(root, split_root)
+    reference = ROOT / "experiments/published_reference.yaml"
+    assert report(root, reference_path=reference, split_root=split_root) == 0
+    out = capsys.readouterr().out
+    header = next(line.split("  ") for line in out.splitlines() if line.startswith("method"))
+    columns = [c.strip() for c in header if c.strip()]
+    direction = "E01+E02+E03+E04+E06+E27→E05"
+    assert columns == ["method", direction, f"{direction} -user_U02"]
+    row = next(line for line in out.splitlines() if line.startswith("amplitude_stats"))
+    # the old run has no weighted F1 and keeps the old cell; the new one adds wF1 (no CI: [-])
+    assert row.count("wF1") == 1 and "wF1 43.21 [-]" in row
+    assert "Table 13" in out and "all 10 devices" in out and "weighted F1" in out
+    assert "without user U02" in out and "95% bootstrap CIs" in out and "our wF1" in out
+    assert "ViT" in out and "58.87±1.12" in out and "51.86±1.31" in out
+    assert out.index("ViT") > out.index(row)
+
+
+def test_no_paper_block_without_the_csi_bench_section(runs, tmp_path, capsys):
+    from csi_bench.runner.report import report
+
+    reference = ROOT / "experiments/published_reference.yaml"
+    assert report(runs, reference_path=reference, split_root=tmp_path / "splits") == 0
+    assert "Table 13" not in capsys.readouterr().out
+
+
+def test_paper_block_skipped_without_reference_key(tmp_path, capsys):
+    from csi_bench.runner.report import report
+
+    root, split_root = tmp_path / "runs", tmp_path / "splits"
+    _cross_env_runs(root, split_root)
+    reference = tmp_path / "ref.yaml"
+    reference.write_text(yaml.safe_dump({"published": {"r1": 1, "r2": 2, "mixed": 3}}))
+    assert report(root, reference_path=reference, split_root=split_root) == 0
+    assert "Table 13" not in capsys.readouterr().out
+
+
+def test_malformed_cross_env_reference_is_an_error(tmp_path, capsys):
+    from csi_bench.runner.report import report
+
+    root, split_root = tmp_path / "runs", tmp_path / "splits"
+    _cross_env_runs(root, split_root)
+    reference = tmp_path / "ref.yaml"
+    model = {"acc": 50.0, "acc_std": 1.0, "f1": 40.0}  # no f1_std
+    block = {"source": "s", "notes": "n", "models": {"ViT": model}}
+    reference.write_text(yaml.safe_dump({"csi_bench_hp_cross_env": block}))
+    assert report(root, reference_path=reference, split_root=split_root) == 2
+    assert "malformed csi_bench_hp_cross_env" in capsys.readouterr().err
+
+
 def test_room_holdout_hash_check_is_per_direction(runs, tmp_path, capsys):
     from csi_bench.runner.report import report
 
@@ -496,7 +571,10 @@ def test_cell_shows_intervals_and_index_has_bounds(runs, capsys):
     code, out, err = _report(runs, capsys, "--all-variants")
     assert code == 0
     assert "F1 60.00 [58.71, 61.29] acc 61.00 [60.12, 62.34]" in out
-    assert "F1 60.00 [58.71, 61.29] acc 61.00 [60.12, 62.34] *" not in out
+    assert "F1 60.00 [58.71, 61.29] acc 61.00 [60.12, 62.34] wF1 63.11 [61.05, 64.02]" in out
+    assert "F1 60.00 [58.71, 61.29] acc 61.00 [60.12, 62.34] wF1 63.11 [61.05, 64.02] *" not in out
+    assert out.count("wF1") == 1  # the other runs predate weighted F1: old cell, no wF1
+    assert "F1 65.00 [-] acc 66.00 [-]" in out
     assert "60.00±2.00  [58.71, 61.29]  61.00±2.00" in out  # all-variants keeps the seed std
     assert "test F1 95%" in out
     assert "note: 4 runs have no confidence intervals" in err and "migrate-runs" in err
