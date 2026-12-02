@@ -106,7 +106,7 @@ flowchart TB
 
   **`Recording`**
   - `csi`: complex64 array, axes `(antennas, packets, subcarriers)`.
-  - `antenna_ids`: the original receiver antenna index of each row.
+  - `antenna_ids`: the original receiver antenna index of each row. For devices that report several tx×rx links or unnamed channel rows (`csi_bench_har`), it is the link or row index the `DatasetSource` documents.
   - `recording_id`: `"<dataset>/<path relative to the dataset root, without extension>"`.
   - `room` and `label`.
   - `meta: RecordingMeta`: `n_packets`, `downsample_factor | None`, `sample_rate_hz | None`, `source_sha256`. Only the `DatasetSource` fills it.

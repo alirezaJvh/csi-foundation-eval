@@ -1053,3 +1053,30 @@ So that the cross-room result holds beyond the own dataset.
 **Then** the story is closed with the 8.1 result recorded as the finding, and no Padova runs happen
 
 **And** a short `docs/` note explains how to run on a rented CUDA server (`uv sync`, copying `data/`, `--device cuda`, copying `runs/` back)
+
+### Story 8.4: CSI-Bench cross-environment on all devices, matching the paper's data
+
+As a researcher,
+I want the CSI-Bench E05 cross-environment comparison rerun on the same devices and samples as the paper's official split,
+So that the gap to the paper's Table 13 reflects the models, not a smaller dataset.
+
+**Acceptance Criteria:**
+
+**Given** the raw `Multitask/sub_Human_mat` files of all 10 devices
+**When** a new `DatasetSource` `csi_bench_har` loads them
+**Then** each recording is complex64 `(4, packets, subcarriers)`: HP as tx×rx links [tx0rx0, tx0rx1, tx1rx0, tx1rx1] × 58, the other devices as raw rows 0–3 × 14
+**And** `antenna_ids` holds the link or row index, and `recording_id` keeps the `device_<name>` path segment
+**And** it passes the `DatasetSource` contract test, `describe` works, and `csi_bench_hp` is unchanged
+
+**Given** `RoomHoldout` gains `train_exclude: list[str] = []` (segments dropped from train and val only)
+**When** the plan is train E01–E04, E06, E27 → test E05, gap 500, `exclude: [user_U02]`, `train_exclude: [device_AmazonPlug, device_EchoSpot]`
+**Then** train and val hold exactly the 8 devices and 6 users of the official `train_id.json` / `val_id.json`, and test holds all 10 devices of `test_cross_env.json`
+**And** a test checks those device, environment and user sets against the official files
+**And** a plan without `train_exclude` dumps the same params and hash as today
+
+**Given** `experiments/csi_bench_har_cross_env.yaml` with window 500, stride 250, seeds [0, 1, 2], and the 8.3 grids for frozen LWM, WavesFM, Mantis-8M and classical `amplitude_stats` (no `paper_beamforming`)
+**When** a one-run smoke run passes, then `sweep` and `report` run
+**Then** the `csi_bench_har / room_holdout` section shows macro-F1, weighted F1 and accuracy (mean ± std over seeds) next to the Table 13 block
+**And** the Table 13 note says the data now matches (8 train devices, 10 test devices, 500-step samples) and that the remaining differences are input (complex vs amplitude), frozen vs trained models, and variant selection
+
+**And** the open question of what the 4 rows of the 1×4×14 devices are is recorded in the story spec, with the correlation evidence
