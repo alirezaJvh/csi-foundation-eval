@@ -48,6 +48,7 @@ context:
 - `experiments/csi_bench_hp_cross_env.yaml` -- never run; retarget to the new plan at w610 stride 305 (repo rule stride = window/2, as `csi_bench_hp_long_windows.yaml`); keep items 0 (frozen LWM, 3) and 1 (classical, 18); add item 2: WavesFM cls/patch_mean × logreg/mlp/svm and Mantis rand/mean × logreg/mlp (`@model` pairs as `full_comparison.yaml` item 14 `&fm_models`), `preprocessing [[ant2]]`, `pooler [null]`, `feature_selection [null]`. 31 runs.
 - `tests/test_sweep.py:776` `test_csi_bench_hp_cross_env_sweep_expands` -- update to 31 runs, new hash, (610, 305), and the FM pairs.
 - `docs/running-lwm-fine-tune.md:46` -- step 3 note now points to the paper-protocol sweep.
+- `experiments/csi_bench_hp_lwm_ft_paper.yaml`, `tests/test_sweep.py` -- 2 `lwm_ft` runs on the same plan and column (added after approval, see Spec Change Log).
 
 ## Tasks & Acceptance
 
@@ -88,6 +89,8 @@ Segment match, not glob: `user_U02` is a path segment of `csi_bench_hp/user_U02/
 
 ## Spec Change Log
 
+- 2026-12-02 (human, code review): scope widened to keep fine-tuned LWM in the paper comparison. `experiments/csi_bench_hp_lwm_ft_paper.yaml` (e4f2047) runs `lwm_ft` last_4/last_2 on plan `e860715541d5` at w610 stride 305, max 100 epochs, patience 10. The rows share the `-user_U02` column with the 31-run sweep. This supersedes the 2026-11-30 "frozen LWM only" decision and the Never rule "No fine-tuned LWM runs here". The w122 `lwm_ft` runs on `fac6f49a120e` keep their own column.
+
 ## Review Triage Log
 - `exclude` entry matching no recording is silently accepted (Blind, Edge) — medium: `split()` only intersects segments; a typo gives a new hash and a `-user_u02` column that removed nothing. Patch: ConfigError.
 - `exclude` can empty a listed room without error (Edge) — low: `missing` is computed before exclusion. Patch: compute rooms over kept recordings.
@@ -102,3 +105,26 @@ Segment match, not glob: `user_U02` is a path segment of `csi_bench_hp/user_U02/
 - Official-split match not recorded; spec checks inconsistent (Blind ×2) — rejected: fix edits this build's spec.
 - Empty `models` mapping prints an empty table (Edge) — low, unlikely in a hand-maintained file; rejected.
 - Malformed optional block aborts the whole report (Edge) — false: loud failure with exit 2, matching `_load_reference`.
+
+### Review Findings
+
+Code review of `bc24b2d..HEAD` (042bf89, e4f2047), 2026-12-02. AC1 and AC2 were checked on the real store: 31 + 2 runs finished, and `report` shows the `-user_U02` column with F1, acc and wF1, then the Table 13 block.
+
+- [x] [Review][Decision] Fine-tuned LWM runs sit in the paper-comparison column — `experiments/csi_bench_hp_lwm_ft_paper.yaml` (e4f2047) runs `lwm_ft` last_4/last_2 on plan `e860715541d5` at w610. Both runs are finished and appear in the `-user_U02` column beside Table 13. This breaks the Never rule "No fine-tuned LWM runs here" and the 2026-11-30 decision "frozen LWM only". Four places still say no lwm_ft runs use this plan: the header of `csi_bench_hp_cross_env.yaml`, `docs/running-lwm-fine-tune.md` step 3, `epic-8-context.md`, and the Code Map. The runbook never mentions the new sweep. Resolved 2026-12-02: keep the runs. The Spec Change Log now records the change, and the cross_env.yaml header, runbook step 3, epic-8-context and Code Map now describe the new sweep.
+- [x] [Review][Patch] Add a unit test showing `_direction` passes `exclude` through to the run folder slug [src/csi_bench/runner/run.py:937]
+- [x] [Review][Patch] Add a test that a missing reference file skips the Table 13 block and exits 0 [src/csi_bench/runner/report.py:365]
+
+Rejected:
+- Class seen only in excluded recordings raises DataError — false: the I/O matrix requires this DataError.
+- Table 13 printed when no `-user_U02` column is shown (`--sweep` filter) — low: needs a new guard, and the earlier triage rejected it too.
+- Caveat text hard-codes U02 and the column name — low: there is one dataset and one reference key.
+- Empty `models` mapping prints an empty table — low: the file is maintained by hand.
+- Section with only reference-role rows drops the block — low: this section has no reference rows.
+- Spec `status: done` and the ticked sweep task disagree with sprint status `review` — fixing it means editing the spec. The sweep has run since then.
+- lwm_ft paper runs use patience 10 and w610, unlike the w122 lwm_ft run — false as a defect: the yaml header records it, and the two runs sit in separate columns.
+- No check that w610 is feasible for LWM or MPS — false: all 33 w610 runs finished with metrics.
+- ` -user_U02` puts an extra `-` in the slug — false: the run id separator is `--`, and parsing uses `rpartition("--")`.
+- Missing reference file silently drops the block — low: this is the documented "missing file skips it" contract. The second patch adds a test for it.
+- wF1 CI untested, and `_is_number` could raise TypeError — false: `metrics.py:139` computes the weighted_f1 interval, real runs show wF1 CIs, and index values are floats.
+- `exclude` can match a room segment — low, unlikely, and the fix would need a new guard.
+- `source_sha256` still lists excluded recordings — low: being conservative here is harmless.

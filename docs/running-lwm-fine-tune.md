@@ -43,14 +43,17 @@ twice and differ only in the test room.
 
 1. tor_vergata. Look at its rows in `report` before going on.
 2. Padova.
-3. CSI-Bench. The `lwm_ft` runs use the E05 plan `fac6f49a120e`. The comparison with the
-   CSI-Bench paper (Table 13, cross-environment) is a separate sweep,
-   `experiments/csi_bench_hp_cross_env.yaml` (Story 8.3). It follows the paper's protocol
-   on plan `e860715541d5`, which also leaves out user U02, at 5 s windows (w610). It runs
-   classical ML, frozen LWM, WavesFM and Mantis, with no fine-tuned LWM. Run it as its own
-   sweep (`--device mps`, since the frozen models embed on the GPU), before or after the
-   `lwm_ft` sweeps, not at the same time. Its rows get their own report column,
-   `E01+E02+E03+E04+E06+E27→E05 -user_U02`, followed by the paper's Table 13 rows.
+3. CSI-Bench. `experiments/csi_bench_hp_lwm_ft.yaml` runs `lwm_ft` on the E05 plan
+   `fac6f49a120e` (w122). The comparison with the CSI-Bench paper (Table 13,
+   cross-environment) is two more sweeps (Story 8.3). Both follow the paper's protocol on
+   plan `e860715541d5`, which also leaves out user U02, at 5 s windows (w610).
+   `experiments/csi_bench_hp_cross_env.yaml` runs classical ML, frozen LWM, WavesFM and
+   Mantis (31 runs). `experiments/csi_bench_hp_lwm_ft_paper.yaml` runs `lwm_ft` last_4 and
+   last_2 (2 runs, up to 100 epochs, patience 10). Run each as its own sweep
+   (`--device mps`), one after another, not at the same time. Their rows share one report
+   column, `E01+E02+E03+E04+E06+E27→E05 -user_U02`, followed by the paper's Table 13 rows.
+   Do not compare the w610 `lwm_ft` rows with the w122 one directly: window length and
+   patience differ as well as U02.
 
 ## Running on the Mac
 

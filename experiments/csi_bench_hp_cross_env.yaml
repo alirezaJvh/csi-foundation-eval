@@ -11,9 +11,10 @@
 #           2 feature selections x 3 heads (svm, knn, random_forest)                  18 runs
 #   item 2: WavesFM (cls, patch_mean) x logreg, mlp, svm and Mantis (rand, mean adapter) x
 #           logreg, mlp, as full_comparison.yaml item 14 (ant2)                       10 runs
-# Total 31 runs. No fine-tuned LWM here. They appear in the report section
-# `csi_bench_hp / room_holdout`, column `E01+E02+E03+E04+E06+E27→E05 -user_U02`, apart from the
-# U02-inclusive lwm_ft column, and are followed by the paper's Table 13 rows
+# Total 31 runs. No fine-tuned LWM here: those runs are in csi_bench_hp_lwm_ft_paper.yaml.
+# They appear in the report section `csi_bench_hp / room_holdout`, column
+# `E01+E02+E03+E04+E06+E27→E05 -user_U02` (shared with csi_bench_hp_lwm_ft_paper.yaml, apart from
+# the U02-inclusive w122 lwm_ft column), and are followed by the paper's Table 13 rows
 # (experiments/published_reference.yaml, key csi_bench_hp_cross_env).
 dataset: csi_bench_hp
 split: "e860715541d5"  # room_holdout, E01-E04 E06 E27 → E05, gap 610, without user_U02

@@ -212,6 +212,25 @@ def test_real_data_run(tmp_path, monkeypatch, capsys):
     assert set(metrics["seeds"]["0"]) == {"val", "test", "feature_names", rs.TUNING_SCORE}
 
 
+def test_direction_names_excluded_segments(tmp_path, monkeypatch):
+    """A plan with `exclude` gives the run folder a direction like `r1→r2 -user_U02`."""
+    from csi_bench.config.experiment import ExperimentConfig
+    from csi_bench.runner.run import _direction
+
+    folder = tmp_path / "splits" / "tor_vergata"
+    folder.mkdir(parents=True)
+    for name, extra in (("full", {}), ("nou02", {"exclude": ["user_U02"]})):
+        params = {"train_rooms": ["r1"], "test_rooms": ["r2"], **extra}
+        plan = {"splitter": "room_holdout", "params": params}
+        (folder / f"{name}.json").write_text(json.dumps(plan))
+    monkeypatch.chdir(tmp_path)  # `_direction` reads plans from the cwd-relative `splits`
+    rooms = {"selection": {"rooms": ["r1", "r2"]}}
+    full = ExperimentConfig.model_validate({**CONFIG, **rooms, "split": "full"})
+    nou02 = ExperimentConfig.model_validate({**CONFIG, **rooms, "split": "nou02"})
+    assert _direction(full, "room_holdout") == "r1→r2"
+    assert _direction(nou02, "room_holdout") == "r1→r2 -user_U02"
+
+
 def test_provenance_git_state(monkeypatch):
     from csi_bench.config.experiment import ExperimentConfig
     from csi_bench.runner import run as run_module

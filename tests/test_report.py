@@ -440,6 +440,17 @@ def test_paper_block_skipped_without_reference_key(tmp_path, capsys):
     assert "Table 13" not in capsys.readouterr().out
 
 
+def test_paper_block_skipped_without_reference_file(tmp_path, capsys):
+    from csi_bench.runner.report import report
+
+    root, split_root = tmp_path / "runs", tmp_path / "splits"
+    _cross_env_runs(root, split_root)
+    reference = tmp_path / "absent.yaml"
+    assert report(root, reference_path=reference, split_root=split_root) == 0
+    out = capsys.readouterr().out
+    assert "-user_U02" in out and "Table 13" not in out
+
+
 def test_malformed_cross_env_reference_is_an_error(tmp_path, capsys):
     from csi_bench.runner.report import report
 
